@@ -1,0 +1,60 @@
+{
+  "name": "alfred-desk-buddy",
+  "version": "0.23.6",
+  "description": "Alfred, a private desktop assistant that works offline.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "check": "node tools/check-personal.js",
+    "build": "electron-builder --win --publish never"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "@fontsource/figtree": "^6.0.0"
+  },
+  "dependencies": {
+    "koffi": "^3.5.1"
+  },
+  "productName": "Alfred",
+  "private": true,
+  "build": {
+    "appId": "local.alfred.deskbuddy",
+    "productName": "Alfred",
+    "files": [
+      "main.js",
+      "preload.js",
+      "core/**",
+      "ui/**",
+      "voice/**",
+      "win/**",
+      "assets/**",
+      "LICENSE",
+      "!node_modules/@koromix/koffi-darwin*",
+      "!node_modules/koffi/{vendor,doc}/**",
+      "!node_modules/koffi/src/**/*.{cc,hh,S,asm,txt}"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "electronLanguages": [
+      "en-GB",
+      "en-US"
+    ],
+    "asar": false
+  }
+}

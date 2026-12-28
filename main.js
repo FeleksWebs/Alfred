@@ -1,0 +1,784 @@
+'use strict';
+const { app, BrowserWindow, Tray, Menu, nativeImage, screen, shell, ipcMain, safeStorage, powerMonitor, powerSaveBlocker, session, utilityProcess, dialog } = require('electron');
+const path = require('path');
+const { taskForAI, aboutMe, isRequest } = require('./core/asked');
+const { Store } = require('./core/store'), { Memory } = require('./core/memory'), { Todo } = require('./core/todo'), { Reminders } = require('./core/reminders'), { Jobs, single } = require('./core/jobs'), { Questions } = require('./core/questions'), { Talk } = require('./core/talk'), { icon } = require('./core/icon'), { dark } = require('./core/sun'), { yesNo } = require('./core/answers'), { iso, parseWhen, say: sayDate, longDate } = require('./core/dates'), native = require('./win/native'), pc = require('./core/pccheck'), { Brain, findHistory } = require('./core/brain'), { Wishes, missed, honest } = require('./core/wishes'), { makeAct, short } = require('./core/act'), { run: runExam, report: examReport, CASES } = require('./core/exam'), STRESS = require('./core/stress'), { look } = require('./core/open'), { Calendar } = require('./core/calendar'), { offer } = require('./core/advice'), { Team, yesTeam, keepAsk, reuseAsk, isPersonal, cancels, NAME: TEAM } = require('./core/team'), { Mail } = require('./core/mail'), { secret } = require('./core/memory'), { nameOf } = require('./core/asked'), { compose, hide: hidePrivate } = require('./core/report'), CALW = require('./core/calwrite'), CALE = require('./core/caledit'), FIND = require('./core/find'), EVE = require('./core/evening'), TODAY = require('./core/today'), CARD = require('./core/daycard'), USE = require('./core/usage'), { Ear } = require('./core/hear'), { Mouth } = require('./core/mouth'), { pieces } = require('./core/aloud'), SETTINGS = require('./core/settings'), SCREENS = require('./core/screens'), TABS = require('./core/tabs'), CHATSIZE = require('./core/chatsize'), { Overlay } = require('./core/overlay'), { cleanSinks, pickSink, matchSink } = require('./core/sink');
+
+app.setName('Alfred Desk Buddy'); // his data lives in the Windows user folder, never in the project folder
+if (process.env.ALFRED_DATA) app.setPath('userData', process.env.ALFRED_DATA);
+for (const s of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) app.commandLine.appendSwitch(s); // the browser engine may not call home either
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND'); app.commandLine.appendSwitch('no-proxy-server'); // and if it tries, it finds nothing
+// He draws himself without the graphics card. That card loads the local AI and runs games, and then a picture on it can blink white.
+if (!process.env.ALFRED_GPU) app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); // the ring keeps its picture while windows cover it
+if (!app.requestSingleInstanceLock()) app.quit();
+const SIZES = { small: 74, normal: 96, large: 124 }, WIN = { w: 1040, h: 800 };
+let wishes, brain, store, set, memory, todo, reminders, jobs, questions, talk, tray, ring, chat, mem, cfg, dayWin, launch, ringReady = false, chatReady = false;
+let shown = false, quietAt = 0, busy = 0, hold = false, flying = false, display = null, current = null, iconNow = { colour: 'white', shape: 'ring' }, iconTok = 0, chatLog = [], sayT = 0, lastState = '', held = false, news = 0;
+const sir = () => set.sir, S = t => talk.s(t), page = f => path.join(__dirname, 'ui', f);
+const opts = extra => ({ show: false, frame: false, transparent: true, resizable: false, thickFrame: false, hasShadow: false, roundedCorners: false, skipTaskbar: true, maximizable: false, minimizable: false, fullscreenable: false, backgroundColor: '#00000000', webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, devTools: !app.isPackaged }, ...extra });
+
+// ---------- the ring ----------
+const R = () => SIZES[set.size] || SIZES.normal;
+function makeRing() {
+  ringReady = false; ring = new BrowserWindow(opts({ width: WIN.w, height: WIN.h, focusable: false, title: 'Alfred' }));
+  ring.setIgnoreMouseEvents(true); onSpot = false; spots = []; ring.setMenu(null); ring.loadFile(page('ring.html'));
+  ring.webContents.on('render-process-gone', () => { if (!app.quitting) { ring.destroy(); makeRing(); } }); // he comes back by himself
+}
+const mid = d => ({ x: Math.round(d.workArea.x + d.workArea.width / 2), y: Math.round(d.workArea.y + d.workArea.height * .42) });
+function placeWin(w, b) { w.setBounds(b); const got = w.getBounds(); if (got.x !== b.x || got.y !== b.y || got.width !== b.width || got.height !== b.height) w.setBounds(b); }
+function putRing(d) { display = d; const m = mid(d), off = R() * 1.75 + 14, width = Math.min(WIN.w, d.workArea.width), height = Math.min(WIN.h, d.workArea.height); placeWin(ring, { x: Math.max(d.workArea.x, Math.round(m.x - width / 2)), y: Math.max(d.workArea.y, Math.round(m.y - off)), width, height }); }
+const freeDisplay = () => { const m = mainScreen(); if (m) return m; const all = screen.getAllDisplays(), used = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); return all.find(d => d.id !== used.id) || used; };
+// Today beside the ring. Looked at every few seconds at most; the calendar files are only read again when they changed.
+let dayAt = 0, dayV = null; const todoToday = () => { const now = new Date(), mid0 = +new Date(now.getFullYear(), now.getMonth(), now.getDate()), day = iso(now), openL = [], doneL = []; for (const i of todo.d.items) { if (i.done) { if (i.done >= mid0) doneL.push(i); } else if (!i.day || i.day <= day) openL.push(i); } const some = openL.slice(0, 40), room = 40 - some.length, keep = new Set([...some, ...(room > 0 ? doneL.slice(-room) : [])]); return todo.d.items.filter(i => keep.has(i)).map(i => ({ id: i.id, text: i.text, done: !!i.done })); };
+// The ring lets every click through. Only while the mouse is on one of his own buttons, and nothing lies over it, does it take clicks.
+let spots = [], onSpot = false, spotSeen = false;
+function takeClicks(on) { if (on === onSpot || !ring || ring.isDestroyed()) return; onSpot = on; if (on && !spotSeen) { spotSeen = true; noteVoice('the mouse reached his to-do list'); } ring.setIgnoreMouseEvents(!on); if (!on) ring.webContents.send('over', null); }
+setInterval(() => { if (!onSpot && (!spots.length || !shown || busy || flying || overlay.onTop)) return; if (!ring || ring.isDestroyed()) return; const p = screen.getCursorScreenPoint(), b = ring.getBounds(), x = p.x - b.x, y = p.y - b.y; takeClicks(shown && !busy && !flying && !overlay.onTop && ring.isVisible() && spots.some(s => x >= s[0] && y >= s[1] && x < s[0] + s[2] && y < s[1] + s[3]) && native.uncovered(ring)); }, 120);
+function dayNow() { if (set.day === false || !calendar || !reminders || !todo) return null; if (Date.now() - dayAt < 4000) return dayV; dayAt = Date.now(); const now = new Date(), a = new Date(now.getFullYear(), now.getMonth(), now.getDate()), b = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1); try { dayV = TODAY.today({ now, events: calendar.between(a, b), reminders: reminders.list(), jobs: todo.open }); const list = todoToday(); if (list.length) dayV = { ...(dayV || { top: null, next: null, then: null, more: 0, clear: false, todo: [], todoMore: 0 }), list }; } catch (e) { dayV = null; logErr('today: ' + e.message); } return dayV; }
+const overlay = new Overlay({
+  settleMs: 2000,
+  fadeFallbackMs: 3000,
+  isBusy: () => !!busy || flying || !ring || ring.isDestroyed() || !ringReady,
+  isActive: () => held || phase === 'on' || phase === 'work' || asking || !!reading || !!(mouth && (mouth.on || mouth.busy || mouth.queue.length || mouth.sound.length)),
+  onRise: fromBack => {
+    if (!ring || ring.isDestroyed()) return;
+    takeClicks(false);
+    if (!display || !screen.getAllDisplays().some(d => d.id === display.id)) putRing(freeDisplay());
+    ring.setAlwaysOnTop(true, 'floating');
+    if (!ring.isVisible()) ring.showInactive();
+    if (fromBack && ringReady) ring.webContents.send('rise');
+    awake(20);
+    push();
+  },
+  onFade: () => {
+    clearTimeout(sayT);
+    push({ say: '', label: '' });
+  },
+  onBack: () => {
+    if (ring && !ring.isDestroyed()) {
+      ring.setAlwaysOnTop(false);
+      if (ring.isVisible()) native.toBack(ring);
+    }
+    push();
+  }
+});
+const view = () => ({ work: !busy && (loading || !!reading || teamBusy || jobs.view().some(j => j.state === 'busy')), day: overlay.showDay ? dayNow() : null, show: overlay.showRing(shown, busy, flying), fade: overlay.fade, R: R(), quiet: shown && Date.now() > quietAt && !overlay.onTop, dim: dark(new Date()), jobs: busy || flying || chatOpen || overlay.onTop ? [] : single(jobs.view()), dots: memory.dots(), hear: held });
+// The ring normally lives on the desktop behind open windows. When you talk or write to him,
+// he rises on top of windows on his current screen, then slowly fades out and quietly returns behind them.
+function layer() { if (ring && !ring.isDestroyed() && ring.isVisible() && !overlay.onTop) native.toBack(ring); }
+function push(extra = {}) { if (!ringReady) return; const v = { ...view(), ...extra }, k = JSON.stringify(v); if (k === lastState && !Object.keys(extra).length) return; lastState = JSON.stringify(view()); if ((v.show || v.jobs.length || overlay.onTop) && !ring.isVisible()) { if (!display || !screen.getAllDisplays().some(d => d.id === display.id)) putRing(freeDisplay()); ring.showInactive(); } layer(); ring.webContents.send('state', v); setTimeout(layer, 60); }
+const light = (colour, mode) => ringReady && ring.webContents.send('light', { colour, mode });
+const awake = (s = 12) => { quietAt = Math.max(quietAt, Date.now() + s * 1000); };
+const keepShown = on => { if (set.shown !== on) { set.shown = on; store.save('settings', set); } };
+function call(hello = true) { if (busy) return; keepShown(true); if (!shown) { putRing(freeDisplay()); shown = true; } awake(); push(); seen(); if (hello) words(S('Hello, {sir}.')); }
+function hide() { keepShown(false); shown = false; clearTimeout(sayT); push({ say: '', label: '', shape: null, green: false }); light(null, 0); }
+/** Words under the ring, written letter by letter. */
+function words(t, s = 6, extra = {}) { clearTimeout(sayT); awake(s + 3); push({ say: t, ...extra }); sayT = setTimeout(() => { push({ say: '', shape: null, green: false, label: '' }); if (!hold && !shown) return; if (!hold) return; hold = false; shown = false; push(); }, s * 1000 + t.length * 32); }
+/** Shows himself for a moment, then hides again if he was hidden. */
+function appear(t, s, extra) { if (!shown) { hold = true; putRing(freeDisplay()); shown = true; } words(t, s, extra); }
+
+// ---------- flying to the other monitor ----------
+// Screens are counted from left to right, the way they stand on the desk
+const winNumbers = all => Object.fromEntries(all.map(d => { const c = { x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y + d.bounds.height / 2 }; return [d.id, native.screenNumber(process.platform === 'win32' ? screen.dipToScreenPoint(c) : c)]; }));
+const screenSet = now => { const all = screen.getAllDisplays(); return { all, now, primary: screen.getPrimaryDisplay(), saved: set.screens || {}, win: winNumbers(all) }; }, screenFor = (to, _all, now) => SCREENS.pick(to, screenSet(now));
+/** A big number on every screen for a few seconds, like Windows does it */
+async function showNumbers() {
+  if (busy) return; const o = screenSet(null), n = SCREENS.numbers(o.all, o.saved, o.win), main = SCREENS.found(o.saved.main, o.all), names = Object.entries(o.saved.names || {}), wins = [];
+  for (const d of o.all) { const w = new BrowserWindow(opts({ width: 320, height: 260, focusable: false, alwaysOnTop: true })), name = names.find(([, k]) => SCREENS.found(k, o.all)?.id === d.id)?.[0]; w.setIgnoreMouseEvents(true); w.setAlwaysOnTop(true, 'floating'); placeWin(w, { x: Math.round(d.workArea.x + d.workArea.width / 2 - 160), y: Math.round(d.workArea.y + d.workArea.height / 2 - 130), width: 320, height: 260 }); w.readyFor = () => { if (busy || w.isDestroyed()) return; w.webContents.send('state', { n: n.get(d.id), name: [main?.id === d.id ? 'main monitor' : '', name || ''].filter(Boolean).join(', ') }); w.showInactive(); }; w.loadFile(page('number.html')); wins.push(w); }
+  setTimeout(() => wins.forEach(w => !w.isDestroyed() && w.destroy()), 6500);
+}
+const mainScreen = () => set?.screens?.main ? SCREENS.found(set.screens.main, screen.getAllDisplays()) : null;
+function screensAsked(r) {
+  const all = screen.getAllDisplays(), here = (display && all.find(d => d.id === display.id)) || freeDisplay(), o = screenSet(here), big = t => t.length < 4 ? t.toUpperCase() : t;
+  if (r.op === 'show') { showNumbers(); return answer('Here are the numbers, {sir}. If one is wrong, tell me, for example: the left monitor is screen 2.'); }
+  if (r.op === 'list') { const n = SCREENS.numbers(all, o.saved, o.win), m = mainScreen() || o.primary; return answer(all.length === 1 ? 'I see one screen, {sir}.' : `I see ${all.length} screens, {sir}. From left to right: ${SCREENS.row(all).map(d => n.get(d.id)).join(', ')}. Your main monitor is ${SCREENS.say(m, all)}, screen ${n.get(m.id)}.`); }
+  const was = structuredClone(set.screens || null), keep = (next, name) => { set.screens = next; saveSet(); talk.did(name, () => { set.screens = was; saveSet(); }); };
+  if (r.op === 'reset') { keep(null, 'the names of your screens are back'); return answer('Forgotten, {sir}. I use the numbers of Windows again.'); }
+  const d = SCREENS.pick(r.of, o); if (!d) return answer(`I cannot find that screen, {sir}. I see ${all.length}. Say: show the screen numbers.`);
+  const next = structuredClone(set.screens || {}), k = SCREENS.key(d), place = all.length > 1 ? SCREENS.say(d, all) : 'this one';
+  if (r.op === 'main') { next.main = k; keep(next, 'your main monitor is as it was'); return answer(`Noted, {sir}. Your main monitor is ${place}. When something is important, I shall offer to show it there.`); }
+  if (r.op === 'number') { const old = SCREENS.numbers(all, o.saved, o.win), other = all.find(x => old.get(x.id) === r.n && x.id !== d.id), mine = old.get(d.id); next.numbers = {}; for (const x of all) next.numbers[x.id === d.id ? r.n : other && x.id === other.id ? mine : old.get(x.id)] = SCREENS.key(x); keep(next, 'the screen numbers are as they were'); return answer(`Noted, {sir}. ${place[0].toUpperCase() + place.slice(1)} is screen ${r.n}.`); }
+  next.names = Object.fromEntries(Object.entries(next.names || {}).filter(([, v]) => SCREENS.found(v, all)?.id !== d.id)); next.names[r.name] = k; keep(next, 'the name of that screen is as it was'); return answer(`Noted, {sir}. ${place[0].toUpperCase() + place.slice(1)} is “${big(r.name)}”. You can say: go to the ${big(r.name)}.`);
+}
+// Something important while he stands on another screen: he asks first, and nothing is lost when nobody answers.
+let guest = null;
+function important(what, show) {
+  const m = mainScreen(), all = screen.getAllDisplays(); if (!m || all.length < 2) return show(); const there = async () => { if (!shown) call(false); if (display?.id !== m.id) await move('main'); guest = m; show(); };
+  if (display?.id === m.id && shown) return there(); ask(S(`I need you to look at something, {sir}: ${what}. Shall I show you on your main monitor?`), y => { if (y) { setTimeout(there, 300); return S('Certainly, {sir}.'); } return S('As you wish, {sir}. It is in the chat.'); });
+}
+async function move(want = null) {
+  const all = screen.getAllDisplays(); if (all.length < 2) return S('There is only one monitor, {sir}.');
+  if (flying) return null; if (!shown && !busy) call(false);
+  const from = (display && all.find(d => d.id === display.id)) || freeDisplay(), to = screenFor(want, all, from); if (!to) return S(`I cannot find that screen, {sir}. I see ${all.length}. Say: show the screen numbers.`); if (to.id === from.id) return S('I am on that screen already, {sir}.');
+  if (busy) { putRing(to); return null; }
+  const a = ring.getBounds(), off = R() * 1.75 + 14, A = { x: a.x + a.width / 2, y: a.y + off };
+  overlay.drop();
+  clearTimeout(sayT); push({ say: '' }); flying = true; const b = mid(to), top = Math.max(to.workArea.y, Math.round(b.y - off)), B = { x: b.x, y: top + off };
+  const make = d => new Promise(ok => { const w = new BrowserWindow(opts({ ...d.workArea, focusable: false })); placeWin(w, d.workArea); w.setIgnoreMouseEvents(true); w.readyFor = () => ok(w); w.loadFile(page('stream.html')); setTimeout(() => ok(w), 2500); });
+  const wins = await Promise.all([make(from), make(to)]);
+  if (busy || !ring || ring.isDestroyed()) { wins.forEach(w => !w.isDestroyed() && w.destroy()); if (ring && !ring.isDestroyed()) putRing(to); flying = false; push(); return null; }
+  const start = Date.now() + 60;
+  wins.forEach((w, i) => { const at = [from, to][i].workArea; w.showInactive(); native.toBack(w); setTimeout(() => !w.isDestroyed() && native.toBack(w), 60); w.webContents.send('fly', { from: A, to: B, at: { x: at.x, y: at.y }, R: R(), dots: memory.dots(), start, high: from.workArea.height }); });
+  setTimeout(() => { if (ring && !ring.isDestroyed()) ring.webContents.send('snap', 0); push(); }, 90);
+  setTimeout(() => { if (ring && !ring.isDestroyed()) putRing(to); flying = false; awake(); if (shown && !busy && ring && !ring.isDestroyed()) { ring.showInactive(); ring.webContents.send('snap', 1); } push(); setTimeout(() => wins.forEach(w => !w.isDestroyed() && w.destroy()), 90); }, 60 + 1900);
+  return null;
+}
+
+// ---------- the small icon near the clock ----------
+const cache = new Map(), img = o => { const k = JSON.stringify(o); if (!cache.has(k)) { const i = nativeImage.createEmpty(); for (const f of [1, 1.25, 1.5, 2]) { const z = Math.round(16 * f); i.addRepresentation({ scaleFactor: f, width: z, height: z, buffer: icon({ ...o, size: z }) }); } if (cache.size > 200) cache.clear(); cache.set(k, i); } return cache.get(k); };
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function setIcon(colour, shape = 'ring', pulses = 0) {
+  const me = ++iconTok, was = iconNow; iconNow = { colour, shape }; pushLaunch(); if (!tray) return;
+  tray.setToolTip({ white: 'Alfred', yellow: 'Alfred is waiting or thinking', violet: 'Alfred has news', green: 'A job is finished', red: 'Alfred is listening', blue: 'Alfred is here' }[colour] || 'Alfred');
+  if (shape !== was.shape) for (let i = 1; i <= 10; i++) { if (me !== iconTok) return; const back = shape === 'ring', m = i / 10; tray.setImage(img({ colour: back ? was.colour : colour, shape: back ? was.shape : shape, mix: back ? 1 - m : m })); await pause(70); }
+  for (let p = 0; p < pulses; p++) for (const s of [1.08, 1.16, 1.08, 1]) { if (me !== iconTok) return; tray.setImage(img({ colour, shape, mix: 1, scale: s })); await pause(s === 1 ? 500 : 170); }
+  if (me === iconTok) tray.setImage(img({ colour, shape, mix: shape === 'ring' ? 0 : 1 }));
+}
+/** He was called, so news and finished jobs are seen. A question keeps the icon yellow until it is answered. */
+function seen() { news = 0; if (questions.open) { if (iconNow.colour !== 'yellow') setIcon('yellow'); } else if (iconNow.colour !== 'white') setIcon('white'); }
+
+// ---------- things that happen ----------
+// Most answers come within a second. A light for so short a time would only be a flash, so it waits, and once lit it stays for a full turn.
+let thinkT = 0, litAt = 0;
+function thinking(on) {
+  clearTimeout(thinkT); const stop = () => { litAt = 0; light(null, 0); quietAt = 0; awake(4); push({ label: '' }); seen(); };
+  if (on) { awake(600); if (litAt) return; thinkT = setTimeout(() => { litAt = Date.now(); push({ label: 'Thinking' }); light('yellow', 2); setIcon('yellow'); }, 1300); }
+  else if (litAt) thinkT = setTimeout(stop, Math.max(0, 2600 - (Date.now() - litAt))); else { quietAt = 0; awake(4); }
+}
+function newsIn(kind, t) { news = 1; newsNow = { colour: 'violet', shape: kind }; setIcon('violet', kind); if (busy) return; appear(t, 5, { shape: kind }); light('violet', 1); }
+function finished(t) { news = 1; newsNow = { colour: 'green', shape: 'ring' }; setIcon('green', 'ring', 10); if (busy) return; appear(t, 5, { green: true }); light('green', 1); }
+function ask(t, f) { questions.ask(t, f); tick(); }
+function due(i) { const late = i.late > 12e4 ? ` It was due ${sayDate(new Date(i.at))}.` : '', t = S(i.kind === 'timer' ? 'Your time is up, {sir}.' : `Pardon me, {sir}. You asked me to remind you: ${i.text}.`) + late; current = i.kind === 'timer' ? null : i; setIcon('yellow'); appear(t, 9); light('yellow', 1); byVoice = false; if (mayStart()) mouth.on ? mouth.add(t, true) : speak(t); reply(t + (i.kind === 'timer' ? '' : ' Is it done, or shall I ask later?'), { mute: true, choices: i.kind === 'timer' ? null : ['Done', ...LATER()] }); }
+let ticking = 0, freeT = 0, hushT = 0;
+// During a full-screen game he writes down once a minute what he takes himself, so a slower game can be traced.
+let buildersPC = false, use = null, useT = 0; const uses = []; const meter = () => use ||= new USE.Usage({ metrics: () => app.getAppMetrics(), loaded: () => brain.onCard() });
+async function noteUse(why) { useT = Date.now(); try { const u = await meter().read(); uses.push(`${new Date().toLocaleString('en-GB')} ${why}: ${USE.line(u)}`); if (uses.length > 300) uses.shift(); if (wishes) require('fs').writeFileSync(path.join(path.dirname(wishes.file), 'alfred-use.txt'), uses.join('\n') + '\n'); return u; } catch (e) { logErr('use: ' + e.message); return null; } } const screens = [];
+// A short log of full-screen changes for his builders. It holds sizes and window types, no titles.
+function logScreen(full) { try { const l = native.look(), f = l.front; screens.push(`${new Date().toLocaleString('en-GB')} ${full ? 'HIDES' : 'SHOWS'} windows says ${l.windows}, front window ${f ? `${f.name} ${f.rect.join(',')} on monitor ${f.monitor.join(',')} style ${f.style.toString(16)}` : 'unknown'}, fills it: ${l.covers}, ring: ${native.moved()}${l.error ? ', problem: ' + l.error : ''}`); if (screens.length > 40) screens.shift(); if (wishes) require('fs').writeFileSync(path.join(path.dirname(wishes.file), 'alfred-screen-log.txt'), `Alfred ${app.getVersion()}\n` + screens.join('\n') + '\n'); } catch (e) { logErr('screen log: ' + e.message); } }
+function tick() {
+  clearTimeout(ticking); const st = native.screenState(), full = [1, 2, 3, 4].includes(st) ? st : 0;
+  if (full !== busy) logScreen(full);
+  if (full !== busy) { busy = full; clearTimeout(freeT); clearTimeout(hushT); // a screenshot tool covers the screen for a moment too, so he only goes quiet when it stays covered
+    if (busy) { overlay.drop(); freeT = setTimeout(() => { brain.free(); ear.free(); mouth.end(); warmT = 0; }, 4000); hushT = setTimeout(() => { if (busy) mouth.hush(); }, 3000); hold = false; light(null, 0); push({ say: '' }); if (ring) ring.hide(); } else { push(); getReady(8000); } }
+  if (busy ? Date.now() - useT > 6e4 : !use) { if (busy) noteUse('in a game'); else meter(); }
+  if (reminders.waiting(!!busy) || (busy && questions.queue.length)) { if (iconNow.colour !== 'yellow') setIcon('yellow'); }
+  for (const i of reminders.due(!!busy)) due(i);
+  const q = questions.tick(!!busy); if (q) { if (q.end) { seen(); } else { const t = S(q.text); setIcon('yellow'); appear(t, 8); light('yellow', 1); reply(t, { choices: q.again ? ['Tonight', 'Tomorrow'] : ['Yes', 'No', "I don't know"] }); } }
+  orders(); push(); if (shown && !flying) layer(); showLaunch(); const n = reminders.nextAt(); ticking = setTimeout(tick, Math.max(20, Math.min(1000, n ? Math.max(0, n - Date.now()) || 1000 : 1000)));
+}
+
+// ---------- the round button in the corner of the desktop ----------
+// It stays above other windows, slides to the nearest left or right edge when he lets go, and leaves for full-screen games.
+const MAGNET = require('./core/magnet');
+let grab = null, glide = 0;
+const stopGlide = () => { clearTimeout(glide); glide = 0; };
+function makeLaunch() { launch = new BrowserWindow(opts({ width: 64, height: 64, focusable: false, alwaysOnTop: true, title: 'Alfred' })); launch.setAlwaysOnTop(true, 'floating'); launch.setMenu(null); launch.loadFile(page('launch.html')); launch.on('closed', () => { launch = null; }); }
+/** The middle of the button. Its place is kept as a part of the screen, so it survives another resolution or a missing monitor. */
+function spotAt() { const g = guest && screen.getAllDisplays().find(q => q.id === guest.id); if (g) { const a = g.workArea; return { a, x: a.x + a.width - 38, y: a.y + a.height - 38 }; } const p = set.spot || { x: 1, y: 1 }, d = screen.getAllDisplays().find(q => q.id === p.display) || screen.getPrimaryDisplay(), a = d.workArea; return { a, x: Math.round(a.x + 38 + (a.width - 76) * MAGNET.side(p.x)), y: Math.round(a.y + 38 + (a.height - 76) * p.y) }; }
+function showLaunch() { if (!launch || !launch.ready || grab) return; if (glide) { if (busy || chat?.isVisible()) stopGlide(); else return; } const want = set.button !== false && !busy && !chat?.isVisible(); if (want) { const p = spotAt(), b = { x: p.x - 32, y: p.y - 32, width: 64, height: 64 }, n = launch.getBounds(); if (n.x !== b.x || n.y !== b.y || n.width !== 64) launch.setBounds(b); if (!launch.isVisible()) launch.showInactive(); } else if (launch.isVisible()) launch.hide(); }
+function drag(step) {
+  const c = screen.getCursorScreenPoint(), b = launch.getBounds(); if (step === 'start') { stopGlide(); grab = { x: c.x - b.x, y: c.y - b.y }; return; } if (!grab) return;
+  if (step === 'move') { launch.setBounds({ x: c.x - grab.x, y: c.y - grab.y, width: 64, height: 64 }); return; }
+  const d = screen.getDisplayNearestPoint(c); set.spot = { display: d.id, ...MAGNET.rest(b, d.workArea) }; grab = null; guest = null; saveSet();
+  const p = spotAt(), way = MAGNET.slide(b, { x: p.x - 32, y: p.y - 32 }); if (require('electron').systemPreferences.getAnimationSettings().prefersReducedMotion) way.splice(0, way.length - 1);
+  const next = () => { glide = 0; if (!launch || launch.isDestroyed() || grab) return; const q = way.shift(); if (!q) return showLaunch(); launch.setBounds({ ...q, width: 64, height: 64 }); glide = setTimeout(next, 14); }; next();
+}
+// ---------- the text chat ----------
+let chatShut = 0, chatOpen = false, leaveT = 0; // when it was last closed; after a while it opens as a slim bar again
+let quietChat = false, quietT = 0; // after a spoken question the chat appears without taking the keyboard, and leaves by itself
+const leaveSoon = (s = 25) => { clearTimeout(quietT); quietT = setTimeout(() => { if (!chatOpen || !chat || chat.isFocused()) return; if (asking || mouth.on) return leaveSoon(10); closeChat(); }, s * 1000); };
+const focusChat = () => { warmUp(); clearTimeout(leaveT); chatOpen = true; if (quietChat) { quietChat = false; if (!chat.isVisible()) chat.showInactive(); leaveSoon(); } else { chat.show(); chat.focus(); } chat.webContents.send('focus', { sir: sir(), fresh: Date.now() - chatShut > 6e4 }); showLaunch(); };
+function openChat(quiet = false) {
+  if (!chatOpen) guest = quiet === true ? mainScreen() : null; // when he opens it himself it goes to the main monitor, a click on the round button opens it there
+  quietChat = quiet === true;
+  if (!chat) { chatReady = false; chat = new BrowserWindow(opts({ width: 400, height: 90, alwaysOnTop: true, title: 'Alfred, text chat' })); chat.setAlwaysOnTop(true, 'floating'); chat.setMenu(null); chat.loadFile(page('chat.html')); chat.on('blur', () => { if (chatOpen) closeChat(); }); chat.on('closed', () => { chat = null; chatReady = chatOpen = false; }); }
+  else { sizeChat(); focusChat(); }
+}
+let chatH = 90, chatW = CHATSIZE.DEF.w, chatOpenH = CHATSIZE.DEF.h;
+function sizeChat() {
+  if (!chat) return; const { a, x, y } = spotAt(), b = CHATSIZE.chatBounds({ a, x, y, w: chatW, h: chatH });
+  chat.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+  if (chatReady) chat.webContents.send('spot', { right: b.right, bottom: b.bottom, corner: b.corner, x: b.spotX, y: b.spotY, w: b.width, maxW: b.maxW, maxH: b.maxH });
+}
+let waitingChoices = null, lastUser = '';
+function reply(t, x = {}) { if (!t) return; if (!x.mute && aloud()) speak(t); chatLog.push(/^\[(?:Email|File)/.test(x.noteText || '') ? [t, 0, 'mail'] : [t, 0]); keepLog(); if (!x.noNote) { if (lastUser) { brain?.note('user', lastUser); lastUser = ''; } brain?.note('assistant', x.noteText || t); } waitingChoices = x.choices || null; if (chat && chatReady) chat.webContents.send('reply', { t: x.card?.lead || t, ...x }); }
+const alive = () => chat?.webContents.send('alive', { reminders: reminders.d.items.map(i => i.id), todo: todo.open.map(i => i.id) });
+// What the chat shows beside the talk: what he is doing now, the next reminder and the jobs. Only sent when something changed.
+let deskOld = '', reading = false;
+function deskNow() {
+  const j = jobs.view().find(x => x.state === 'busy'), now = new Date(), n = reminders.list().find(i => i.kind !== 'timer' && i.at > +now), t = n && n.text.replace(/ at \d\d:\d\d$/, '');
+  const list = todoToday();
+  const [mode, text] = held ? ['listen', 'Listening'] : phase === 'work' ? ['busy', 'One moment'] : asking || reading ? ['busy', reading ? (reading === true ? 'Reading your emails' : reading) : 'Thinking'] : j ? ['busy', j.name] : launchMood() === 'yellow' ? ['busy', 'Waiting for your answer'] : ['calm', mouth?.on ? 'Speaking' : ''];
+  const off = set.deskOff || {};
+  return { mode, text, mic: micOn, job: j ? { name: (k => k > 1 ? `${j.name}, and ${k - 1} more` : j.name)(jobs.view().filter(x => x.state === 'busy').length), pct: j.pct } : null, next: n && !off.next ? `${t[0].toUpperCase()}${t.slice(1)}, ${sayDate(new Date(n.at)).replace(/^on /, '')}` : null, list: off.todo ? [] : list };
+}
+function desk(force) { if (!chat || !chatReady || chat.isDestroyed()) return; const v = deskNow(), k = JSON.stringify(v); if (k === deskOld && force !== true) return; deskOld = k; chat.webContents.send('desk', v); }
+// One colour for everything: the top line of the chat, the round button and the small icon near the clock always show the same.
+let launchCol = '', newsNow = null;
+function launchMood() {
+  if (held) return 'red';
+  if (phase === 'work' || asking || reading || teamBusy || current || jobs?.view().some(x => x.state === 'busy') || questions?.open || reminders?.waiting(!!busy) || (busy && questions?.queue.length)) return 'yellow';
+  if (news && newsNow && !chatOpen) return newsNow.colour;
+  if (chatOpen || mouth?.on || (shown && Date.now() <= quietAt)) return 'blue';
+  return 'white';
+}
+function follow() { const c = launchMood(), shape = c === newsNow?.colour && !['red', 'yellow', 'blue', 'white'].includes(c) ? newsNow.shape : 'ring'; if (iconNow.colour !== c || iconNow.shape !== shape) setIcon(c, shape); }
+function pushLaunch(force) { if (!launch || !launch.ready || launch.isDestroyed()) return; const c = launchMood(); if (c === launchCol && force !== true) return; launchCol = c; launch.webContents.send('state', { colour: c }); }
+setInterval(() => { try { if (chatOpen) desk(); follow(); pushLaunch(); } catch (e) { logErr("desk: " + e.message); } }, 200);
+const tonight = () => { const d = new Date(); return d.getHours() < 19 ? parseWhen('tonight at 8').at : new Date(+d + 36e5); }, LATER = () => ['In an hour', new Date().getHours() < 19 ? 'Tonight' : 'Tomorrow at 9:00'];
+let logT = 0; const keepLog = () => { if (chatLog.length > 2000) chatLog = chatLog.slice(-2000); clearTimeout(logT); logT = setTimeout(() => store.save('chat', chatLog), 800); };
+// ---------- the local AI ----------
+const part = (t, x = {}) => { if (chat && chatReady) chat.webContents.send('part', { t, ...x }); };
+let asking = false;
+const NOT_SURE = /\b(?:i (?:do not|don't) (?:know|have)|i am (?:not sure|unsure)|i'm not sure|i cannot|i can't|i am (?:not able|unable)|may be wrong|cannot look)\b/i;
+const LOCAL_CAP = /\b(?:past conversations?|previous sessions?|which programs|on your screen|taskbar|undo|(?:your|the|that|this|specific) reminders?|your (?:to-do )?list|(?:events?|entries) (?:directly )?(?:in|into) (?:your |the )?calendar)\b|\b(?:do not|don't) have a tool\b|\b(?:mark|delete|move|archive|send|format|change (?:colors?|colours?)|reading app|settings)\b/i;
+let askNo = 0; async function think(t) {
+  const mine = ++askNo, turn = sayNo; if (asking) { brain.stop(); for (let i = 0; i < 200 && asking; i++) { await pause(50); if (mine !== askNo) return; } } if (mine !== askNo) return; // only the newest question goes on
+  asking = true; part(''); if (shown || overlay.onTop) thinking(true); else setIcon('yellow');
+  let last = '', sent = 0, told = 0; const loudly = aloud(), T0 = Date.now(), cold = !brain.awake; let firstAt = 0; if (loudly) { mouth.begin(); if (cold) mouth.add(S('One moment, {sir}.')); }
+  // A sentence is spoken once the next one has begun, so the last one can still be corrected
+  const tellMore = (x, end) => { if (!loudly) return; const l = pieces(x), n = end ? l.length : l.length - 1; if (n > told) { mouth.add(l.slice(told, n).join(' ')); told = n; } };
+  const say = x => { firstAt ||= Date.now(); last = x; tellMore(x, false); const n = Date.now(); if (n - sent > 45) { sent = n; part(x); } };
+  try {
+    if (!await brain.ready(set.model)) { part('', { end: true }); asking = false; if (shown || overlay.onTop) thinking(false); else seen(); answer('I cannot answer that yet, {sir}. My local AI is not running on this PC. I can do these without it:', { choices: ["What's on my list?", 'My reminders', 'What time is it?', 'What can you do?'] }); overlay.settle(); return; }
+    const facts = memory.find(t, 6), history = findHistory(chatLog, t, { skip: brain.talk.length }), r = await brain.ask(t, { name: sir(), facts: facts.map(m => m.text), history, say }), adv = offer(t, honest(r.text) || S('I have no good answer to that, {sir}.')), text = adv.text;
+    facts.forEach(m => memory.use(m.id)); const kept = turn === sayNo ? keepAsk(t, { did: r.did.length, priv: secret(t) }) : null; if (turn === sayNo) lastAsk = kept; const lost = talk.team && !!kept && NOT_SURE.test(text) && !LOCAL_CAP.test(text); const miss = missed(t, text), offered = lost && !miss && !adv.offer && !/\?\s*$/.test(text), txt = offered ? `${text} ${'Shall I ask the AI team?'}` : text, w = miss && !r.did.length ? wishes.add(miss, 'cannot') : null; if (w?.item) noted(w.item.id, w.item.text); tellMore(txt, true); noteVoice(`AI ${cold ? '(was not loaded) ' : ''}first word after ${firstAt ? firstAt - T0 : '?'} ms, whole answer after ${Date.now() - T0} ms`); part(txt, { end: true, card: r.did.map(d => d.card).find(Boolean), choices: r.did.map(d => d.choices).find(Boolean) || (offered ? ['Yes', 'No'] : lost ? ['Ask the AI team'] : null) }); chatLog.push([txt, 0]); keepLog(); alive(); showMemories(); talk.open = !offered && /\?\s*$/.test(txt); talk.offer = adv.offer; if (offered) talk.pending = x => yesTeam(x, t, yesNo);
+  } catch (e) { const stopped = e.name === 'AbortError'; part(last ? last + ' \u2026' : S(stopped ? 'Stopped, {sir}.' : 'My apologies, {sir}. I lost my train of thought. Would you ask me again?'), { end: true }); if (!stopped) logErr('local AI: ' + e.message); }
+  asking = false; if (shown || overlay.onTop) thinking(false); else seen(); push(); overlay.settle();
+}
+function logErr(m) { try { const f = path.join(app.getPath('userData'), 'problems.txt'), fs = require('fs'); if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.renameSync(f, f + '.old'); fs.appendFileSync(f, `${new Date().toISOString()} ${m}\n`); } catch { /* nothing more to do */ } }
+const noted = (id, text) => chat?.webContents.send('remembered', { id: 'w' + id, text, title: wishes.d.items.find(i => i.id === id)?.kind === 'idea' ? 'Your idea is written down' : 'I cannot do this yet, so I wrote it down' });
+const ACT = makeAct({ opens: n => opens(n, false), talk: () => talk, wishes: () => wishes, noted, remembered: r => chat?.webContents.send('remembered', { id: r.id, text: r.text }) });
+// ---------- long jobs for the local AI: a smarter model, and the big test ----------
+const SMART = 'qwen3.5:9b'; let long = null, block = 0, pullT = 0;
+const stayAwake = on => { if (on && !block) block = powerSaveBlocker.start('prevent-app-suspension') + 1; if (!on && block) { powerSaveBlocker.stop(block - 1); block = 0; } };
+async function smarter() {
+  if (long) return answer('I am still busy with the last long job, {sir}.'); long = new AbortController(); stayAwake(true); let id = null, seen = 0; const me = demo;
+  answer('I am fetching a smarter AI, {sir}. About 6.6 GB. You can keep working.'); if (!shown) call(false);
+  try {
+    if (await brain.look() && brain.list.includes(SMART)) { set.model = SMART; saveSet(); return answer('I have it already, {sir}. I am using it now.'); }
+    await brain.pull(SMART, (a, b) => { if (me !== demo) return long?.abort(); if (b < 5e8) return; const mb = Math.floor(b / 1e6); if (Date.now() - pullT > 30000) { pullT = Date.now(); try { require('fs').writeFileSync(path.join(path.dirname(wishes.file), 'alfred-download.txt'), `${new Date().toLocaleString('en-GB')} ${mb ? Math.floor(a / b * 100) : 0}% of ${mb} MB\n`); } catch { /* only a note */ } } if (id === null) id = jobs.start('Smarter AI', { kind: 'pull', total: mb }); const j = jobs.get(id); if (j) j.total = Math.max(j.total, mb); if (Date.now() - seen > 900) { seen = Date.now(); jobs.update(id, Math.floor(a / 1e6)); push(); } }, long.signal);
+    if (id !== null) jobs.finish(id); push(); await brain.free(); set.model = SMART; warmT = 0; saveSet(); try { require('fs').writeFileSync(path.join(path.dirname(wishes.file), 'alfred-download.txt'), 'finished ' + new Date().toLocaleString('en-GB') + '\n'); } catch { /* only a note */ } finished(S('My new brain is in, {sir}.')); reply(S('The smarter AI is ready, {sir}. I am using it now.'));
+  } catch (e) { if (id !== null) jobs.fail(id, 'The download stopped'); push(); logErr('download: ' + e.message); reply(S(e.name === 'AbortError' ? 'Stopped, {sir}. What I have is kept, so it can go on later.' : 'The download stopped, {sir}. What I have is kept. Say \u201cget a smarter AI\u201d to go on.')); }
+  finally { long = null; stayAwake(false); }
+}
+async function bigTest() {
+  if (long) return answer('I am still busy with the last long job, {sir}.'); if (!await brain.ready(set.model)) return answer('There is no local AI to test, {sir}.'); long = new AbortController(); stayAwake(true); const me = demo, list = brain.list.filter(n => !/coder/i.test(n)), id = jobs.start('Big test', { kind: 'exam', total: list.length * CASES.length }), res = []; let n = 0; const file = path.join(path.dirname(wishes.file), 'alfred-test-results.md');
+  answer(`I am testing ${list.length === 1 ? 'my local AI' : list.length + ' local AIs'} with ${CASES.length} questions, {sir}. Your own lists are not touched.`); if (!shown) call(false);
+  try { for (const m of list) { if (me !== demo) break; await brain.free(); res.push(await runExam(m, { base: brain.base, step: () => { jobs.update(id, ++n); push(); }, stopped: () => me !== demo || !!busy })); require('fs').writeFileSync(file, examReport(res)); } jobs.finish(id); push(); const best = [...res].sort((a, b) => b.out.filter(r => r.ok).length - a.out.filter(r => r.ok).length)[0]; finished(S('The big test is finished, {sir}.')); reply(S(`Finished, {sir}. ${best.model} did best: ${best.out.filter(r => r.ok).length} of ${best.out.length} right.`)); }
+  catch (e) { jobs.fail(id, 'The test stopped'); push(); logErr('test: ' + e.message); reply(S('The test stopped, {sir}. I have noted why.')); }
+  finally { long = null; warmT = 0; stayAwake(false); }
+}
+async function stressTest() {
+  if (long) return answer('I am still busy with the last long job, {sir}.'); if (!await brain.ready(set.model)) return answer('There is no local AI to test, {sir}.'); long = new AbortController(); stayAwake(true); const me = demo, model = brain.model, id = jobs.start('Stress test', { kind: 'stress', total: STRESS.PARTS }), file = path.join(path.dirname(wishes.file), 'alfred-stress-results.md'), put = o => { try { require('fs').writeFileSync(file, STRESS.report(model, o)); } catch (e) { logErr('stress: ' + e.message); } };
+  reply(S('I am testing how much I can take, {sir}. It takes about half an hour, and your own lists are not touched.'));
+  try { const x = await STRESS.run({ model, base: brain.base, step: n => { jobs.update(id, n); push(); }, note: put, stopped: () => me !== demo || !!busy }); put(x.out); if (x.out.length === STRESS.PARTS) jobs.finish(id); else jobs.fail(id, 'The stress test was stopped'); push(); const good = x.out.filter(q => q.ok).length; reply(S(`The stress test is over, {sir}. ${good} of ${x.out.length} parts passed.`)); if (x.out.length === STRESS.PARTS) finished(S('The stress test is finished, {sir}.')); }
+  catch (e) { jobs.fail(id, 'The stress test stopped'); push(); logErr('stress: ' + (e.stack || e.message)); } finally { long = null; warmT = 0; stayAwake(false); }
+}
+// ---------- a new event in the calendar files on this PC, after a yes ----------
+function editEvent(op, targets, { only = true, start, end, title } = {}) {
+  const backupDir = path.join(app.getPath('userData'), 'calendar-backups'), back = [], undo = () => { for (const u of back.splice(0).reverse()) { let r; try { r = u(); } catch (x) { r = { ok: false, why: x.message }; } if (r && r.ok === false) { logErr('calendar undo: ' + r.why); setTimeout(() => answer('One thing could not be put back, {sir}, because the calendar changed meanwhile. A copy from before is kept.'), 400); } } dayAt = 0; push(); };
+  for (const t of targets.flatMap(x => [x, ...(x.also || [])])) {
+    let r; try { r = op === 'remove' ? CALE.remove(t.file, t, { only, backupDir }) : CALE.change(t.file, t, { start, end, title, only, backupDir }); } catch (x) { r = { ok: false, why: x.message }; }
+    if (!r.ok) { logErr('calendar edit: ' + r.why); undo(); return { say: 'I could not change that safely, {sir}. Your calendar is as it was.' }; } back.push(r.undo);
+  }
+  dayAt = 0; push(); showDay(); return { say: `${op === 'remove' ? targets.length > 1 ? 'They are deleted' : 'Deleted' : op === 'rename' ? `It is called \u201c${title}\u201d now` : 'Moved'}, {sir}. Say undo to bring ${targets.length > 1 ? 'them' : 'it'} back.`, undo };
+}
+function saveEvent(e) {
+  const f = CALW.pick(calendar.files(), e.title), backupDir = path.join(app.getPath('userData'), 'calendar-backups'); if (!f) return { say: 'I found no calendar on this PC, {sir}.' };
+  try { const r = CALW.write(f, e, { now: new Date(), backupDir }); calendar.seen.clear(); dayAt = 0; push(); showDay(); return { say: `Saved in your ${path.basename(f, '.ics') === 'calendar' ? '' : path.basename(f, '.ics') + ' '}calendar, {sir}. Say undo to take it out.`, undo: () => { try { CALW.undo(f, r.uid, { backupDir }); calendar.seen.clear(); dayAt = 0; push(); showDay(); } catch (x) { logErr('calendar undo: ' + x.message); } } }; }
+  catch (x) { logErr('calendar: ' + x.message); return { say: 'I could not save that, {sir}. Your calendar is as it was.' }; }
+}
+// ---------- the evening email list: once a day, at a time the user chooses ----------
+const evening = () => ({ on: true, at: '20:00', last: null, ...set.evening });
+async function eveningList(asked) {
+  const now = new Date(), since = new Date(now.getFullYear(), now.getMonth(), now.getDate()), l = await mail.latest({ max: 200 }), sorted = EVE.sort(l, { now, since }), key = m => `${m.at}|${m.mail}|${m.subject}`, bad = new Set([...sorted.suspicious, ...sorted.adverts].map(key)), good = sorted.today.filter(m => !bad.has(key(m)));
+  const top = good.length && set.model !== 'off' && await brain.ready(set.model) ? (await brain.weigh(good.slice(0, 40))).slice(0, 5) : [], said = EVE.tell(sorted, top, { now, newestAt: l[0]?.at || 0, asked }), text = typeof said === 'string' ? said : said?.text;
+  if (!text || (said.quiet && !asked)) return asked ? 'Nothing new came in today, {sir}.' : null; inbox = top.length ? top : good.slice(0, 5); talk.mailAt = Date.now(); return { text, top: inbox.length, big: top.length };
+}
+async function eveningAsked(r) {
+  if (!mail.there) return answer('I found no Thunderbird inbox on this PC, {sir}.'); const e = evening();
+  const back = () => { const was = set.evening; talk.did('the evening email list is as it was', () => { set.evening = was; saveSet(); }); };
+  if (r.op === 'off' || r.op === 'on' || r.op === 'at') back();
+  if (r.op === 'off') { set.evening = { ...e, on: false }; saveSet(); return answer('No more evening emails, {sir}. You can still ask: any important emails?'); }
+  if (r.op === 'on' || r.op === 'at') { set.evening = { ...e, on: true, at: r.at || e.at }; saveSet(); return answer(`Certainly, {sir}. Every evening at ${set.evening.at} I shall tell you what came in. Thunderbird must be open for new emails.`); }
+  reading = true; try { const x = await eveningList(true); if (typeof x === 'string') return answer(x); return reply(S(x.text), { choices: x.top ? ['Read the first one'] : null, noteText: '[Email list, info only] today' }); } catch (x) { logErr('evening: ' + x.message); return answer('I could not read your emails just now, {sir}.'); } finally { reading = false; }
+}
+let eveT = false;
+async function eveningTick() {
+  const e = evening(); if (eveT || !e.on || busy || asking || held || !mail?.there || !EVE.due({ last: e.last }, new Date(), e.at)) return; eveT = true;
+  try { const x = await eveningList(false), d = new Date(); set.evening = { ...evening(), last: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }; saveSet(); if (x && x.text) { reply(S(x.text), { choices: x.top ? ['Read the first one'] : null, noteText: '[Email list, info only] today' }); const news = () => newsIn('mail', S('Your emails of today are in the chat, {sir}.')); if (x.big) important(x.big === 1 ? 'an email that looks important' : `${x.big} emails that look important`, () => { openDay(); news(); }); else news(); } } catch (x) { logErr('evening: ' + x.message); } finally { eveT = false; }
+}
+setInterval(() => { if (mail && talk) eveningTick(); }, 60000); setInterval(() => { if (shown) push(); }, 5000);
+// ---------- finding files on this PC: names and dates only, nothing is opened to look inside ----------
+let foundL = [];
+const searchRoots = () => { const l = ['documents', 'desktop', 'downloads', 'pictures', 'videos', 'music'].map(k => { try { return app.getPath(k); } catch { return null; } }).concat(process.env.OneDrive || null).filter(Boolean).map(f => path.resolve(f)); return [...new Set(l)].filter(a => !l.some(b => b !== a && a.toLowerCase().startsWith(b.toLowerCase() + path.sep))); };
+async function findFiles(q, where) {
+  const all = searchRoots(), some = where && !(where.startsWith('document') && !q.words.length) ? all.filter(f => path.basename(f).toLowerCase().startsWith(where.replace(/s$/, ''))) : [];
+  const id = jobs.start('Looking for your file', { kind: 'find' }); push(); let r; try { r = await new FIND.Finder({ roots: some.length ? some : all, now: () => new Date(), skip: set.private || [] }).search(q); jobs.finish(id); } catch (e) { jobs.fail(id, 'Went wrong'); logErr('find: ' + e.message); return answer('I could not look through your files just now, {sir}.'); } finally { push(); }
+  foundL = r.hits; talk.foundAt = foundL.length ? new Date() : 0; jobs.dismiss(id); push(); const cut = r.cut ? ' I stopped early, so there may be more.' : '';
+  if (!foundL.length) return answer(`I found nothing like that, {sir}. I look at the names of files in Documents, Desktop, Downloads, Pictures, Videos, Music and OneDrive.${cut}`, { noteText: '[File search] nothing found' });
+  return reply(S(`${foundL.length === 1 ? 'I found one' : q.newest && !q.words.length ? 'These are the newest' : q.from && !q.words.length ? 'These are from then' : 'These fit best'}, {sir}:\n${foundL.map((h, i) => `${i + 1}. ${FIND.line(h, new Date())}`).join('\n')}${cut}`), { choices: foundL.length === 1 ? ['Open it', 'Show it in its folder'] : ['Open the first one', 'Show the first one in its folder'], noteText: '[File list, info only] ' + foundL.length + ' files found' });
+}
+async function openFound(n, folder) {
+  const h = n === -1 ? foundL.at(-1) : foundL[n - 1]; if (!h) return answer('I do not have that one, {sir}.'); if (!require('fs').existsSync(h.path)) return answer('It is not there any more, {sir}.');
+  if (folder || !FIND.safe(h.path)) { shell.showItemInFolder(h.path); return answer(folder ? 'There it is, {sir}.' : 'I show you that one in its folder, {sir}. It can run something, so I leave opening it to you.'); }
+  const bad = await shell.openPath(h.path); return answer(bad ? 'Windows could not open it, {sir}.' : 'Opening it, {sir}.');
+}
+async function keepPrivate() { const r = await dialog.showOpenDialog({ title: 'Choose a folder that Alfred must never search', properties: ['openDirectory'] }); if (r.canceled || !r.filePaths[0]) return; set.private = [...new Set([...(set.private || []), r.filePaths[0]])]; saveSet(); }
+// ---------- a report about something that went wrong ----------
+let reporting = false;
+const facts = () => [`Alfred ${app.getVersion()}, ${new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`, `Local AI: ${set.model || 'none'}, ${brain?.awake ? 'loaded' : 'not loaded'}`, `Voice: ${set.aloud || 'asked'}, screens: ${screen.getAllDisplays().map(d => `${d.size.width}x${d.size.height}`).join(' and ')}`];
+const draftOf = v => compose({ what: String(v?.what || '').slice(0, 3000), log: v?.chat ? chatLog.slice(-12) : null, facts: facts() });
+function sendReport(text) {
+  const fs = require('fs'), dir = path.join(buildersPC ? path.dirname(wishes.file) : app.getPath('userData'), 'bug-reports'), d = new Date(), p = n => String(n).padStart(2, '0'), file = path.join(dir, `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.md`), clean = hidePrivate(String(text).slice(0, 12000)).text;
+  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, clean); } catch (e) { logErr('report: ' + e.message); return reply(S('I could not save the report, {sir}.')); }
+  const h = path.join(path.dirname(app.getPath('exe')), 'builders', 'report.js'); if (!buildersPC || set.online === false || !fs.existsSync(h)) return reply(S('The report is saved, {sir}. Your builders will read it.'));
+  const id = jobs.start('The AI team reads your report', { kind: 'report' }), me = demo; push(); reply(S('Sent, {sir}. The AI team is looking at it now. You can go on meanwhile.'), { noNote: true });
+  const done = r => { if (me !== demo) return; if (r?.short) { jobs.finish(id); push(); reply(S('The AI team has read your report, {sir}: ') + r.short.slice(0, 400).replace(/\bGemini\b/g, 'the AI team')); } else { jobs.fail(id, 'No answer'); push(); if (r?.why) logErr('report: ' + r.why); reply(S('The AI team gave no answer, {sir}. Your report is safe, and your builders will read it.')); } };
+  try { require(h)({ file, done }); } catch (e) { done({ why: e.message }); }
+}
+// His builders can start one of these few jobs by leaving a file with one word in the notes folder. Nothing else in that file is ever used.
+// Helpers of his builders live beside the app, not in it, so the shared version never has them
+const helper = (n, more = {}) => { const f = path.join(path.dirname(app.getPath('exe')), 'builders', n + '.js'); try { if (require('fs').existsSync(f)) { if (more.again) delete require.cache[require.resolve(f)]; require(f)({ notes: path.dirname(wishes.file), project: path.join(path.dirname(app.getPath('exe')), 'project'), ...more }); } } catch (e) { logErr('helper: ' + e.message); } };
+const ORDERS = { mail: async () => { try { const t = Date.now(), l = await mail.latest({ max: 60 }), a = Date.now() - t, ok = await brain.ready(set.model), t2 = Date.now(), n = ok ? (await brain.weigh(fresh(l).slice(0, 40))).length : -1; noteVoice(`email check: ${mail.boxes().length} inboxes, ${l.length} emails in ${a} ms, newest ${l[0] ? Math.round((Date.now() - l[0].at) / 36e5) + ' h old' : 'none'}, with text ${l.filter(m => mail.text(m)).length}, important ${n} in ${Date.now() - t2} ms`); } catch (e) { noteVoice('email check: ' + e.message); } }, team: async () => { const t = Date.now(), r = await team.ask('What is the capital of Portugal?', { on: n => noteVoice('team check: ' + n) }); noteVoice(`team check: ${r.who || 'nobody'} in ${Date.now() - t} ms, found ${team.who().join(' ')}, ${r.tried.join(', ')}, right: ${/lisbon/i.test(r.text || '')}`); }, gemini: () => helper('gemini'), tabs: async () => { const t = Date.now(), r = await tabsRun('list'), l = r.tabs || []; noteVoice(`tabs check: ${r.ok ? `${l.length} pages in ${new Set(l.map(x => x.window)).size} windows (${[...new Set(l.map(x => x.browser))].join(', ')}), ${l.filter(x => x.active).length} active, ${Date.now() - t} ms` : r.why + ' ' + (r.detail || '')}, screens ${JSON.stringify(Object.values(winNumbers(SCREENS.row(screen.getAllDisplays()))))}, ${native.error() || 'no errors'}`); }, voices: () => helper('voices', { again: true, brain, ear, model: set.model, playing: () => busy, rest: () => mouth?.end() }), look: () => logScreen(busy), hear: () => hearTest(), voice: () => voiceTest(), use: () => noteUse(busy ? 'in a game' : 'on the desktop'), restart: () => politeRestart(), smarter: () => smarter(), test: () => bigTest(), stress: () => stressTest(), stop: () => { demo++; long?.abort(); brain.stop(); } }; let orderT = 0;
+// An update waits until he is not needed, and says so first. Otherwise it looks as if he crashed.
+let restartT = 0;
+function politeRestart(since = Date.now()) {
+  clearTimeout(restartT);
+  const hardBusy = () => asking || held || !['idle', 'skip'].includes(phase) || reporting || mouth?.on || reading || teamBusy || checking || flying || long || jobs.view().some(j => j.state === 'busy');
+  if (busy) { restartT = setTimeout(() => politeRestart(Date.now()), 20000); return; }
+  if (hardBusy()) { restartT = setTimeout(() => politeRestart(Date.now()), 3000); return; }
+  const softWait = chatOpen || Date.now() - chatShut < 15000;
+  if (softWait && Date.now() - since < 9e5) { restartT = setTimeout(() => politeRestart(since), 3000); return; }
+  if (shown) words(S('Updating myself, {sir}. Back in a few seconds.'), 4);
+  restartT = setTimeout(() => {
+    if (busy || hardBusy()) { politeRestart(Date.now()); return; }
+    chatLog.push([S('I updated myself, {sir}. I am back.'), 0]);
+    if (store) store.save('chat', chatLog);
+    app.relaunch(); app.quit();
+  }, shown ? 4500 : 500);
+}
+function orders() { if (Date.now() - orderT < 5000 || !wishes || set.orders === false || !buildersPC) return; orderT = Date.now(); const f = path.join(path.dirname(wishes.file), 'alfred-do.txt'), fs = require('fs'); try { if (!fs.existsSync(f)) return; const w = fs.readFileSync(f, 'utf8').slice(0, 40).trim().toLowerCase(); fs.unlinkSync(f); const known = Object.hasOwn(ORDERS, w); fs.appendFileSync(path.join(path.dirname(f), 'alfred-did.txt'), `${new Date().toLocaleString('en-GB')} ${known ? 'started: ' + w : 'refused an unknown word'}\n`); if (known) ORDERS[w](); } catch (e) { logErr('order: ' + e.message); } }
+let warmT = 0, loading = false; const warmUp = () => { if (set.model === 'off' || busy || Date.now() - warmT < 6e4) return; warmT = Date.now(); const t0 = Date.now(), cold = !brain.awake; loading = cold; push(); brain.warm(set.model, sir()).then(ok => { loading = false; push(); if (cold && ok) noteVoice(`AI loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`); menu(); showSettings(); }); };
+// Everything he needs for a quick answer is loaded before he is asked: a moment after the start, and after a game.
+let getT = 0; const getReady = (ms = 6000) => { clearTimeout(getT); getT = setTimeout(() => { if (busy || process.env.ALFRED_TEST) return; warmUp(); if (set.talk !== false) { ear.ready().catch(() => {}); makeEar(); } if (set.aloud !== 'never') { mouth.ready(); makeEar(); } }, ms); };
+// ---------- opening programs, websites and folders ----------
+// Only what is in the Start menu, on his list of websites, or what the user has shown him. Never a command or a file from elsewhere.
+let calendar = null, apps = []; const cp = require('child_process');
+function findApps() { if (process.platform !== 'win32') return; cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress'], { windowsHide: true, timeout: 30000, maxBuffer: 4e6 }, (e, o) => { try { const l = [].concat(JSON.parse(o)).filter(a => a.Name && a.AppID).map(a => ({ name: a.Name, id: a.AppID })); if (l.length) { apps = l; store.save('apps', apps); noteVoice(`${apps.length} programs known, calendar files ${calendar.files().length}`); } } catch (x) { logErr('programs: ' + (e?.message || x.message)); } }); }
+const CODE = () => [path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Microsoft VS Code', 'Code.exe'), 'C:\\Program Files\\Microsoft VS Code\\Code.exe'].find(f => require('fs').existsSync(f));
+/** Opens one known thing. Returns the words for it, or null when it is gone. */
+function launchIt(x) {
+  const fs = require('fs'), big = n => /^[a-z]/.test(n) ? n[0].toUpperCase() + n.slice(1) : n, fail = e => { if (e) { logErr('open: ' + e); answer(`That did not open, {sir}. Perhaps it has moved.`); } };
+  if (x.url) { if (!/^https?:\/\//.test(x.url)) return null; if (!process.env.ALFRED_TEST) shell.openExternal(x.url).catch(e => fail(e.message)); return x.q ? `Looking for ${x.q}, {sir}.` : `Opening ${big(x.name || x.site)}, {sir}.`; }
+  if (x.path) { if (!fs.existsSync(x.path)) return null; const dir = fs.statSync(x.path).isDirectory(), code = dir && ['composer.json', 'package.json', '.git', 'artisan', '.vscode'].some(f => fs.existsSync(path.join(x.path, f))) && CODE(); if (!process.env.ALFRED_TEST) { if (code) cp.spawn(code, [x.path], { detached: true, stdio: 'ignore' }).on('error', e => fail(e.message)).unref(); else shell.openPath(x.path).then(fail); } return `Opening ${x.name}${code ? ' in VS Code' : ''}, {sir}.`; }
+  if (x.id && !process.env.ALFRED_TEST) cp.execFile('explorer.exe', ['shell:AppsFolder\\' + x.id], { windowsHide: true }, () => {}); return `Opening ${big(x.name)}, {sir}.`;
+}
+/** Asks a program to close, as the X does, so it can still ask to save. Websites are pages in the browser and stay. */
+// One page in the browser. A small script of Windows' own accessibility tools finds the tab by its name; nothing inside a page is read.
+const tabsRun = (mode, more = []) => new Promise(ok => cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'win', 'tabs.ps1'), '-Mode', mode, ...more], { windowsHide: true, timeout: 20000, encoding: 'utf8', maxBuffer: 4e6 }, (e, o) => { try { ok(JSON.parse(String(o).replace(/^\ufeff/, '').trim().split(/\r?\n/).at(-1))); } catch { ok({ ok: false, why: 'error', detail: String(e?.message || o).slice(0, 200) }); } }));
+let tabTool = tabsRun;
+async function closePage(q) {
+  const quiet = { noteText: '[Browser page, info only]' }, name = q.name ? q.name[0].toUpperCase() + q.name.slice(1) : '', r = await tabTool('list'); if (!r.ok) { logErr('tabs: ' + r.why + ' ' + (r.detail || '')); return answer('I could not look at your browser just now, {sir}.'); }
+  const tabs = r.tabs || []; if (!tabs.length) return answer('I do not see a browser page open, {sir}.');
+  const hit = q.current && q.name ? (TABS.match(q.name, tabs.filter(t => t.active)) || TABS.match(q.name, tabs)) : q.current ? { one: tabs.find(t => t.active) } : TABS.match(q.name, tabs); if (!hit || !hit.one && !hit.many) return answer(q.current && !q.name ? 'I cannot tell which page is open, {sir}.' : `I do not see ${name} open in your browser, {sir}.`);
+  if (hit.one) return shutTab(hit.one);
+  const l = hit.many.slice(0, 5), names = l.map((t, i) => `${i + 1}. ${TABS.speak(t.title)}`); talk.pending = x => { const y = x.toLowerCase().replace(/[.!?]+$/, ''); if (cancels(y)) return { say: 'As you wish, {sir}.' }; const one = TABS.choose(x, l, names); if (!one) return null; shutTab(one); return { say: '', act: 'later' }; };
+  return answer(`I see ${hit.many.length} of them, {sir}. Which one shall I close?`, { choices: names, ...quiet });
+}
+async function shutTab(t) {
+  const r = await tabTool('close', ['-Id', t.id]); if (!r.ok) { logErr('tab: ' + r.why + ' ' + (r.detail || '')); return answer(r.why === 'last' ? 'That is the last page, {sir}. Closing it would close the whole browser, so I leave it open.' : r.why === 'gone' ? 'That page is not there any more, {sir}.' : 'I could not close that page safely, {sir}, so I left it alone.'); }
+  talk.did('the page is open again', () => { tabTool('reopen', ['-Window', r.window]); }); return answer(`Closed, {sir}: ${TABS.speak(t.title)}.`, { noteText: '[A browser page was closed]' });
+}
+function closes(what) {
+  const r = look(what, { apps, places: {} }), one = r?.one; if (!one) return r?.many ? { say: `Which one, {sir}: ${r.many.map(a => a.name).join(' or ')}?` } : null; if (one.url) { closePage({ name: one.name }); return { say: '', act: 'later' }; }
+  const n = one.name.replace(/[^\p{L}\p{N} .+-]/gu, ''), ps = `$n = '${n}'; $k = $n -replace '[^\\p{L}\\p{N}]',''; $l = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and (($_.ProcessName -replace '[^\\p{L}\\p{N}]','') -eq $k -or $_.Description -eq $n -or $_.MainWindowTitle -eq $n -or $_.MainWindowTitle.EndsWith('- ' + $n)) }); $l | ForEach-Object { [void]$_.CloseMainWindow() }; $l.Count`;
+  if (!process.env.ALFRED_TEST) cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 15000 }, (e, o) => { if (e || !parseInt(o, 10)) answer(`I do not see ${one.name} open, {sir}.`); }); return { say: `Closing ${one.name}, {sir}.` };
+}
+/** Names of the programs that have a window. Titles of windows are never read out: they can be private. */
+const running = () => new Promise(ok => process.env.ALFRED_TEST ? ok(['Thunderbird', 'Firefox']) : cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object { if ($_.Description) { $_.Description } else { $_.ProcessName } }"], { windowsHide: true, timeout: 15000, encoding: 'utf8' }, (e, o) => ok(e ? null : [...new Set(o.split(/\r?\n/).map(x => x.trim()).filter(x => x && !/^(?:alfred|textinputhost|microsoft text input|windows (?:shell experience|input experience)|settings$)/i.test(x)))])));
+async function whatRuns(name) {
+  const l = await running(); if (!l) return answer('I could not look at the programs just now, {sir}.');
+  if (!name) return answer(l.length ? `${l.length === 1 ? 'One program is' : `${l.length} programs are`} open, {sir}: ${l.slice(0, 12).join(', ')}.` : 'I see no open programs, {sir}.');
+  const c = x => x.toLowerCase().replace(/[^a-z0-9]/g, ''), hit = l.find(x => c(x).includes(c(name)) || c(name).includes(c(x))), full = look(name, { apps, places: {} })?.one?.name || name; if (hit) return answer(`Yes, {sir}. ${full[0].toUpperCase() + full.slice(1)} is open.`);
+  talk.pending = x => yesNo(x) === true ? opens(name) : yesNo(x) === false ? { say: 'As you wish, {sir}.' } : null; return answer(`No, {sir}. Shall I open ${full}?`, { choices: ['Yes', 'No'] });
+}
+function opens(what, sure = true, then = null) {
+  if (typeof what === 'object') return { say: launchIt(what) }; const o = { apps, places: set.places || {} }, both = String(what).split(/\s+and\s+/i), many = both.length > 1 && !look(what, o)?.one ? both.map(b => look(b, o)?.one) : null; if (many?.length && many.every(Boolean)) { const l = many.map(launchIt); return { say: `Opening ${many.map(m => m.name[0].toUpperCase() + m.name.slice(1)).join(' and ')}, {sir}.` }; }
+  const r = look(what, o); if (r?.many) { talk.pending = (x, y) => { const z = y.replace(/\b(?:the|one|please|number)\b/g, ' ').replace(/\s+/g, ' ').trim(), n = /\b(?:first|1)\b/.test(y) || /^(?:number )?one$/.test(y) ? 0 : /\b(?:second|2|two)\b/.test(z) ? 1 : /\b(?:third|3|three)\b/.test(z) ? 2 : /\blast\b/.test(z) ? r.many.length - 1 : -1, hit = z ? r.many.filter(a => z.split(' ').every(q => a.name.toLowerCase().includes(q))) : [], one = r.many.find(a => a.name.toLowerCase() === y) || (n >= 0 ? r.many[n] : hit.length === 1 ? hit[0] : null); return one ? { say: launchIt(one) } : null; }; return { say: 'Which one, {sir}?', choices: r.many.map(a => a.name) }; }
+  if (r?.guess) { const x = r.one; talk.pending = y => { const z = yesNo(y); return z === null ? null : { say: z ? launchIt(x) || 'I cannot find it any more, {sir}.' : 'As you wish, {sir}.' }; }; return { say: `Did you mean ${x.name}, {sir}?`, choices: ['Yes', 'No'] }; }
+  const said = r?.one && launchIt(r.one); if (said) { if (then === 'play') { setTimeout(() => native.press('play'), 6000); return { say: 'Some music, {sir}. One moment.' }; } return { say: said }; } if (!sure) return null; const name = require('./core/open').clean(what); if (!name || name.length > 40 || name.split(' ').length > 5) return null;
+  return { say: r?.one ? `I cannot find ${name} any more, {sir}. What is it?` : `I do not know \u201c${name}\u201d yet, {sir}. What is it?`, choices: ['A folder or project', 'A program', 'A website', 'Never mind'], learn: name };
+}
+const keep = (name, x) => { set.places = { ...(set.places || {}), [name]: x }; saveSet(); const s = launchIt({ name, ...x }); answer(s ? `I shall remember that, {sir}. ${s}` : 'I could not open that, {sir}.'); };
+async function pick(name, kind) { const r = await dialog.showOpenDialog({ title: `Show Alfred: ${name}`, properties: [kind === 'folder' ? 'openDirectory' : 'openFile'], ...(kind === 'program' ? { filters: [{ name: 'Programs', extensions: ['exe', 'lnk'] }] } : {}) }); if (r.canceled || !r.filePaths[0]) return answer('As you wish, {sir}.'); keep(name, { path: r.filePaths[0] }); }
+
+// ---------- the online AI team ----------
+// Only when the user asks for it. The question goes out and nothing else: no memories, reminders or emails.
+const SHARE = require('./core/share'), team = new Team(); let lastAsk = null, sayNo = 0, teamBusy = false;
+const clearAsk = () => { lastAsk = null; sayNo++; };
+async function askTeam(who, q) {
+  if (set.online === false) return answer('The online team is switched off in my settings, {sir}.');
+  const prev = q ? null : reuseAsk(lastAsk); lastAsk = null; const ask = q || prev;
+  if (!ask) return answer('What shall I ask them, {sir}?', { choices: ['Never mind'] }), (talk.pending = x => cancels(x) ? { say: 'As you wish, {sir}.' } : { say: '', act: 'team', who, q: x }), undefined;
+  if (secret(ask)) return answer('There is something private in that, {sir}, so I shall not send it.'); if (teamBusy) return answer('They are still busy with your last question, {sir}.'); const l = team.who(who); if (!l.length) return answer('I found no online AI on this PC, {sir}.');
+  if (!q && isPersonal(ask)) return answer(`I would send: \u201c${ask}\u201d. Shall I, {sir}?`, { choices: ['Yes', 'No'] }), (talk.pending = x => { const y = yesNo(x); return y === true ? { say: '', act: 'team', who, q: ask } : y === false || cancels(x) ? { say: 'As you wish, {sir}.' } : null; }), undefined;
+  teamBusy = true; const loud = byVoice, id = jobs.start('Asking the AI team', { kind: 'team' }), me = demo; push(); answer(`I am asking the AI team, {sir}: \u201c${ask.length > 90 ? ask.slice(0, 88) + '\u2026' : ask}\u201d. You can go on meanwhile.`);
+  try { const r = await team.ask(ask, { first: who, on: n => { const j = jobs.get(id); if (j) j.name = 'Asking ' + n; push(); } }); if (me !== demo || r.stopped) { jobs.fail(id, 'Stopped'); return push(); } if (!r.text) { jobs.fail(id, 'No answer'); push(); logErr('team: ' + r.tried.join(', ')); byVoice = loud; return reply(S(`None of them answered, {sir}. ${r.tried.join('. ')}.`)); }
+    jobs.finish(id); push(); if (!chatOpen) finished(S(`The AI team has answered, {sir}.`)); byVoice = loud; if (!busy) await spoken(); reply(`The AI team says: ${r.text}`); leaveSoon(45); } catch (e) { jobs.fail(id, 'No answer'); push(); logErr('team: ' + e.message); reply(S('That went wrong, {sir}. Please try again.')); } finally { teamBusy = false; }
+}
+// A part of this chat for the team. He shows the exact text, and only a clear yes sends it.
+async function shareChat(r) {
+  if (set.online === false) return answer('The online team is switched off in my settings, {sir}.');
+  const x = SHARE.pick(chatLog, r.about); if (!x.n) return answer(r.about ? `I find nothing about ${r.about} in our chat that I may send, {sir}.` : 'There is nothing in our chat that I may send, {sir}.');
+  const loud = aloud(); lastUser = ''; talk.pending = t => { const y = yesNo(t); return y === true ? { say: '', act: 'team', who: r.who, q: SHARE.question(x.text) } : y === false || cancels(t) ? { say: 'As you wish, {sir}. Nothing was sent.' } : null; };
+  await spoken(); reply(S(SHARE.preview(x)), { choices: ['Yes', 'No'], mute: true, noNote: true }); if (loud) speak(S('The text is in the chat, {sir}. Shall I send it?'));
+}
+// ---------- emails: read on this PC, by his own AI only ----------
+let mail = null, inbox = [], lastMail = null; const fresh = l => { const n = l[0]?.at || 0, w = l.filter(m => n - m.at < 7 * 864e5); return w.length ? w : l; }; const ago = t => { const d = new Date(t), n = new Date(), k = Math.round((new Date(n).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5), h = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return k <= 0 ? `today at ${h}` : k === 1 ? `yesterday at ${h}` : longDate(d); };
+async function readMail(r) {
+  if (!r.days && !r.who) r.days = (set.mailDays ?? 7) || null; // the last week, unless the user chose something else
+  if (!mail.there) return answer('I found no Thunderbird inbox on this PC, {sir}.'); const T0 = Date.now(), row = (m, i) => `${i + 1}. ${m.from}: ${m.subject}, ${ago(m.at)}`, by = (m, w) => w.toLowerCase().split(/\s+/).every(x => (m.from + ' ' + m.mail).toLowerCase().includes(x));
+  try {
+    if (r.op === 'read') { let m = r.who ? null : r.n === 0 && lastMail ? lastMail : inbox[(r.n || 1) - 1]; if (!m) { const l = await mail.latest({ max: r.who ? 200 : 40 }); m = r.who ? l.find(x => by(x, r.who)) : l[(r.n || 1) - 1]; } if (!m) return answer(r.who ? `I see no recent email from ${r.who}, {sir}.` : 'I do not have that one, {sir}.'); lastMail = m; const text = mail.text(m); if (!text) return answer(`${m.from}, ${ago(m.at)}: ${m.subject}. There is no text in it that I can read, {sir}.`); if (set.model === 'off' || !await brain.ready(set.model)) return answer(`${m.from}, ${ago(m.at)}: ${m.subject}. ${text.slice(0, 400)}`); if (shown) thinking(true); const d = await brain.digest(m, text, { style: r.style || 'short' }); thinking(false); talk.mailAt = Date.now(); const out = `${m.from}, ${ago(m.at)}. ${d || m.subject}`; return reply(out, { ...(r.style === 'expand' ? {} : { choices: ['Expand it'] }), noteText: '[Email summary, info only] ' + out }); }
+    const all = await mail.latest({ max: r.who ? 200 : 60, since: r.days ? new Date().setHours(0, 0, 0, 0) - (r.days - 1) * 864e5 : 0 }), l = r.who ? all.filter(m => by(m, r.who)) : all, old = all[0] && Date.now() - all[0].at > 12 * 36e5 ? ` The newest one here is from ${ago(all[0].at)}. Thunderbird must be open to fetch new ones.` : ''; if (!l.length) return answer(r.who ? `Nothing recent from ${r.who}, {sir}.` : `No emails ${r.days === 1 ? 'today' : 'lately'}, {sir}. I only see what Thunderbird has fetched.`);
+    if (r.op === 'important') { if (set.model === 'off' || !await brain.ready(set.model)) return answer('I need my local AI to sort them, {sir}, and it is not running.'); if (shown) thinking(true); const top = await brain.weigh(l.slice(0, 40)); thinking(false); inbox = top.length ? top : l; talk.mailAt = Date.now(); const seen = Math.min(fresh(l).length, 40); noteVoice(`emails: ${seen} sorted in ${Date.now() - T0} ms`); const out = S(top.length ? `${top.length === 1 ? 'One looks' : ['', '', 'Two', 'Three', 'Four', 'Five', 'Six'][top.length] + ' look'} important, {sir}.\n${top.map(row).join('\n')}\n${(k => k > 1 ? `The other ${k} can wait.` : k === 1 ? 'The other one can wait.' : '')(seen - top.length)}${old}` : `None of the last ${seen} looks important, {sir}.${old}`); return reply(out, { ...(top.length ? { choices: ['Read the first one'] } : {}), noteText: '[Email list, info only] ' + out }); }
+    inbox = l.slice(0, 5); talk.mailAt = Date.now(); const out = S(`${r.who ? `From ${l[0].from}` : 'The newest'}, {sir}:\n${inbox.map(row).join('\n')}${old}`); return reply(out, { choices: r.who ? ['Read the first one'] : ['Any important ones?', 'Read the first one'], noteText: '[Email list, info only] ' + out });
+  } catch (e) { thinking(false); logErr('emails: ' + e.message); return answer('I could not read your emails just now, {sir}.'); }
+}
+
+async function said(t) {
+  if (checking && questions.cur && /^(no|yes)/i.test(t)) awake(20);
+  chatLog.push([t, 1]); keepLog(); lastUser = t;
+  if (set.step < FIRST.length) { clearAsk(); first(t); overlay.settle(); return; }
+  if (current) { const i = current, w = parseWhen(t); if (/\blater\b/i.test(t) && !w) { clearAsk(); overlay.rise(); answer('Certainly, {sir}. When?', { choices: LATER() }); overlay.settle(); return; } if (/^(in an hour|tonight)\b/i.test(t.trim()) || (w && /\b(later|again|at|in|tomorrow|tonight)\b/i.test(t) && t.split(' ').length < 7 && !/^(remind|set|add)/i.test(t))) { clearAsk(); overlay.rise(); const at = /^tonight[\s.!]*$/i.test(t.trim()) ? tonight() : w.at; reminders.later(i.id, at); current = null; seen(); answer(`Certainly, {sir}. I shall ask again ${sayDate(at)}.`); overlay.settle(); return; } const y = /^(it is |it's |i(?:'ve| have)? )?(done|did it|did that|finished)\b/i.test(t) ? true : yesNo(t); if (y === true) { clearAsk(); overlay.rise(); reminders.answer(i.id); current = null; seen(); answer('Well done, {sir}.'); overlay.settle(); return; } if (y === false) { clearAsk(); overlay.rise(); answer('Certainly, {sir}. When?', { choices: LATER() }); overlay.settle(); return; } }
+  let m = t.match(/^call me (.{1,30})$/i); if (m) { clearAsk(); overlay.rise(); const n = m[1].replace(/[.!]$/, ''); set.sir = /^nothing$/i.test(n) ? '' : n; saveSet(); answer(set.sir ? 'Very good, {sir}.' : 'Very good.'); overlay.settle(); return; }
+  if (/^restart( yourself)?[.!]?$/i.test(t.trim())) { clearAsk(); reply(S('One moment, {sir}.')); setTimeout(() => { app.relaunch(); app.quit(); }, 1200); return; }
+  const r = talk.hear(t); if (r.secret) { lastUser = ''; const e = chatLog.at(-1); if (e?.[1] === 1) e[0] = '(something private, not kept)'; keepLog(); }
+  if (r.act !== 'team') clearAsk();
+  if (r.act === 'move') { overlay.drop(); const x = await move(r.to); if (x) return answer(x); reply(r.say); return; } // he flies behind open windows; the chat has the words
+  if (r.act === 'hide') { reply(r.say); if (overlay.mode === 'front') overlay.startFade(); setTimeout(() => { closeChat(); hide(); }, 1300); return; }
+  overlay.rise();
+  if (r.unknown && set.model !== 'off') { lastUser = ''; return think(t); }
+  if (r.unknown) { answer('I cannot answer that yet, {sir}. I can do these until my local AI is in:', { choices: ["What's on my list?", 'My reminders', 'What time is it?', 'What can you do?'] }); overlay.settle(); return; }
+  if (r.act === 'repeat') { lastUser = ''; answer(r.say, { noNote: true }); overlay.settle(); return; }
+  if (r.act === 'mute' || r.act === 'unmute' || r.act === 'always') { set.aloud = { mute: 'never', unmute: 'asked', always: 'always' }[r.act]; saveSet(); answer(r.say); overlay.settle(); return; }
+  if (r.act === 'stop') { mouth.hush(); team.stop(); brain.stop(); long?.abort(); demo++; jobs.list = []; light(null, 0); push(); }
+  if (r.desk) { const o = set.deskOff = { ...set.deskOff }; for (const k of r.desk.what === 'all' ? ['todo', 'next'] : [r.desk.what]) o[k] = !r.desk.on; saveSet(); desk(true); if (r.desk.on) chat?.webContents.send('unfold'); if (r.act === 'desk') { answer(r.say); overlay.settle(); return; } }
+  if (r.act === 'report') { reply(r.say, { noNote: true }); lastUser = ''; await spoken(); chat?.webContents.send('report', { text: r.text }); overlay.settle(); return; }
+  if (r.act === 'find') return findFiles(r.ask, r.where).finally(() => overlay.settle());
+  if (r.act === 'found') return openFound(r.n, r.folder).finally(() => overlay.settle());
+  if (r.act === 'reword') { const last = talk.lastSay(); lastUser = ''; if (!last) { answer('I have not said anything yet, {sir}.'); overlay.settle(); return; } if (set.model === 'off' || !await brain.ready(set.model)) { answer('I need my local AI for that, {sir}, and it is not running.'); overlay.settle(); return; } reading = 'Finding other words'; try { const x = String(await brain.reword(last, r.how) || '').trim(); if (x) reply(x); else answer('I could not put it differently, {sir}.'); } catch (e) { logErr('reword: ' + e.message); answer('I could not put it differently just now, {sir}.'); } finally { reading = false; overlay.settle(); } return; }
+  if (r.act === 'later') { overlay.settle(); return; }
+  if (r.act === 'page') return Promise.resolve(closePage(r)).finally(() => overlay.settle());
+  if (r.act === 'screens') { screensAsked(r); overlay.settle(); return; }
+  if (r.act === 'sink') return sinkAsked(r).finally(() => overlay.settle());
+  if (r.act === 'daypop') { if (!r.on) { dayWin?.close(); answer(r.say); } else { overlay.drop(); openDay(); answer(CARD.sayDay(cardNow()), { noteText: '[His day is on the screen]' }); return; } overlay.settle(); return; }
+  if (r.act === 'day') { set.day = r.on; dayAt = 0; saveSet(); push(); answer(r.say); overlay.settle(); return; }
+  if (r.act === 'running') return whatRuns(r.name).finally(() => overlay.settle());
+  if (r.act === 'evening') return eveningAsked(r).finally(() => overlay.settle());
+  if (r.act === 'share') return shareChat(r).finally(() => overlay.settle());
+  if (r.act === 'team') return askTeam(r.who, r.q).finally(() => overlay.settle());
+  if (r.act === 'mail') { reading = true; return readMail(r).finally(() => { reading = false; overlay.settle(); }); }
+  if (r.act === 'pick') { answer(r.say); return pick(r.name, r.kind).finally(() => overlay.settle()); }
+  if (r.act === 'learnt') { keep(r.name, { url: r.url }); overlay.settle(); return; }
+  if (r.act === 'check') return checkPC().finally(() => overlay.settle());
+  if (r.act === 'usage') { const u = await noteUse('asked'); answer(u ? USE.say(u) : 'I could not measure that, {sir}.'); overlay.settle(); return; }
+  if (r.act === 'smarter') { smarter(); overlay.settle(); return; } if (r.act === 'exam') { bigTest(); overlay.settle(); return; }
+  if (r.act === 'memories') openMemories();
+  if (r.act === 'settings') openSettings();
+  if (r.act === 'shutmine') for (const n of r.which) if (n === 'chat') setTimeout(closeChat, 1200); else ({ day: dayWin, memories: mem, settings: cfg })[n]?.close();
+  if (r.act === 'remembered') chat?.webContents.send('remembered', { id: r.id, text: r.text });
+  if (r.act === 'wished') noted(r.id, r.text);
+  if (r.act === 'answered') { if (r.again) { const q = r.question; let at = parseWhen('tomorrow at 9').at; if (r.again === 'tonight') at = tonight(); alive(); reminders.add(q.text, at); } seen(); }
+  showMemories(); if (shown) awake(); push(); answer(r.say, { card: r.card, choices: r.choices }); alive(); overlay.settle();
+}
+const answer = (t, x) => { reply(S(t), x); if ((shown || overlay.mode === 'front') && !hold) words(S(t), 3); };
+const goneChat = () => { clearTimeout(leaveT); if (chat && !chatOpen) { chat.hide(); guest = null; } showLaunch(); };
+const closeChat = () => { if (!chat || !chatOpen) return; chatOpen = false; chatShut = Date.now(); chat.webContents.send('leave'); leaveT = setTimeout(goneChat, 1000); };
+
+// ---------- his ears: hold right Ctrl, talk, let go ----------
+let micOn = false; // started with the button: a second press stops it, not the key
+let ear = null, earWin = null, earUp = null, earOk = null, phase = 'idle', downAt = 0, earT = 0;
+const earReady = () => earOk?.();
+/** The hidden window that opens the microphone. It is made at the first use and does nothing until the key is held. */
+function makeEar() { if (earWin) return earUp; earUp = new Promise(ok => { earOk = ok; }); earWin = new BrowserWindow(opts({ width: 200, height: 100, focusable: false, title: 'Alfred listens', webPreferences: { ...opts().webPreferences, autoplayPolicy: 'no-user-gesture-required' } })); earWin.webContents.setBackgroundThrottling(false); earWin.loadFile(page('ear.html')); const w = earWin; const gone = () => { if (earWin === w) earWin = null; }; w.on('closed', gone); w.webContents.on('render-process-gone', () => { gone(); if (!w.isDestroyed()) w.destroy(); mouth.hush(); earEnd(); }); return earUp; }
+const tell = x => { if (earWin && !earWin.isDestroyed()) earWin.webContents.send('ear', x); };
+function earLook(on) { held = on; if (on) { awake(90); push({ label: 'Listening', say: '' }); light('red', 2); setIcon('red'); } else { light(null, 0); quietAt = 0; awake(4); push({ label: '' }); seen(); } }
+function earEnd(quiet = false) { clearTimeout(earT); micOn = false; if (held) earLook(false); phase = native.rightCtrl() ? 'skip' : 'idle'; if (quiet) overlay.settle(800); }
+async function earStart() { phase = 'on'; overlay.rise(); mouth.hush(); mouth.ready(); earT = setTimeout(() => { if (phase === 'on') earStop(); }, 6e4); ear.ready().catch(() => {}); warmUp(); await makeEar(); if (phase === 'on') tell('start'); else if (phase === 'work') earEnd(true); }
+/** The key is up. The last word gets a moment to finish. */
+function earStop() { phase = 'work'; clearTimeout(earT); setTimeout(() => tell('stop'), 220); earT = setTimeout(earEnd, 70000); }
+function keyWatch() {
+  const k = set.talk !== false && !busy && native.rightCtrl();
+  if (phase === 'idle') { if (k) { phase = native.otherKey() ? 'skip' : 'wait'; downAt = Date.now(); } }
+  else if (phase === 'skip') { if (!k) phase = 'idle'; }
+  else if (phase === 'wait') { if (!k) phase = 'idle'; else if (native.otherKey()) phase = 'skip'; else if (Date.now() - downAt > 130) earStart(); }
+  else if (phase === 'on' && micOn) { if (busy) { tell('cancel'); earEnd(); } }
+  else if (phase === 'on') { if (busy || native.otherKey()) { tell('cancel'); earEnd(); } else if (!k) earStop(); }
+}
+const spoken = async t => { if (busy) return; if (!chatOpen) openChat(true); for (let i = 0; i < 60 && !chatReady; i++) await pause(50); };
+const earSorry = async t => { if (busy) return; byVoice = true; await spoken(); reply(S(t)); if (shown) words(S(t), 3); leaveSoon(12); };
+/** Words he is likely to hear, so "choir" does not become "gem". They stay on this PC. */
+const hearHint = () => ['Alfred, open YouTube, Spotify and VS Code. Remind me about the choir at 18:15. Any emails? Ask the AI team. Pause the music. Move to the other screen.', ...Object.keys(set.places || {}).slice(0, 8), ...new Set(reminders.list().slice(0, 6).map(i => i.text.slice(0, 40)))].join(' ').slice(0, 500);
+async function earSays(m) {
+  if (m.state === 'sinks') { if (m.why) logErr('sound outputs: ' + m.why); sinksGot(m.list); return; }
+  if (m.state === 'sink-error') { logErr('sound output: ' + m.why); return; }
+  if (m.state === 'plays') { if (mouth.now?.id === m.id && (shown || overlay.mode === 'front') && !busy) ring.webContents.send('voice', { env: mouth.now.env, at: m.at }); return; }
+  if (m.state === 'played') { if (m.why) logErr('sound: ' + m.why); mouth.played(m.id); return; }
+  if (m.state === 'on') { if (phase === 'on' || phase === 'work') { overlay.rise(); earLook(true); } return; }
+  if (phase !== 'work' && phase !== 'on') return;
+  if (m.state === 'short') return earEnd(true);
+  if (m.state === 'error') { earEnd(true); logErr('microphone: ' + m.why); return earSorry(m.why === 'none' ? 'I cannot find a microphone, {sir}.' : m.why === 'blocked' ? 'Windows does not let me use the microphone, {sir}. Look at Settings, Privacy, Microphone.' : 'The microphone did not work, {sir}. Shall we try again?'); }
+  if (m.state !== 'sound') return; if (!m.wav) { earEnd(true); return m.seconds > .8 ? earSorry('I did not hear you, {sir}.') : undefined; }
+  let t = ''; const t0 = Date.now(); push({ label: 'One moment' });
+  try { t = await ear.text(m.wav, m.voice, hearHint()); } catch (e) { earEnd(true); logErr('hearing: ' + e.message); return earSorry(e.message === 'no ears' ? 'I have no speech recogniser on this PC yet, {sir}.' : 'I heard you, {sir}, but could not turn it into words. Please try again.'); }
+  if (busy) return earEnd(true); noteHear(m.seconds, Date.now() - t0); earEnd(); if (!t) { overlay.settle(800); return earSorry('I did not hear you, {sir}.'); } t = t.slice(0, 500);
+  if (reporting && chatOpen) { overlay.settle(800); chat.webContents.send('dictate', t); return; }
+  await spoken(); chat?.webContents.send('mine', t); byVoice = true; await said(t); leaveSoon();
+}
+// ---------- his voice ----------
+let mouth = null, byVoice = false; const voiceDir = () => [path.join(path.dirname(app.getPath('exe')), 'voice'), process.env.ALFRED_VOICE].find(d => d && require('fs').existsSync(path.join(d, 'model', 'voice.bin')));
+const aloud = () => !busy && (set.aloud === 'always' || set.aloud !== 'never' && byVoice);
+/** May he speak without being asked? Not in quiet hours, a full-screen game or when his voice is off. */
+const mayStart = () => { const h = new Date().getHours(); return !busy && set.aloud !== 'never' && h >= 8 && h < 23; };
+const speak = t => mouth.say(t);
+function makeMouth() {
+  mouth = new Mouth({
+    make: () => { const d = voiceDir(); if (!d) return null; const w = utilityProcess.fork(path.join(__dirname, 'voice', 'worker.js'), [d], { serviceName: "Alfred's voice", stdio: 'ignore' }); return w; },
+    play: async p => { await makeEar(); if (mouth.now === p) earWin?.webContents.send('mouth', { id: p.id, samples: p.samples, rate: p.rate }); },
+    quiet: () => { if (earWin && !earWin.isDestroyed()) earWin.webContents.send('hush'); if (ringReady) ring.webContents.send('voice', null); },
+    talking: on => { if (on) { awake(120); overlay.hold(); } else { quietAt = 0; awake(5); overlay.settle(); } push(); }, log: t => noteVoice(t)
+  });
+}
+let sinks = [], sinkNow = null, sinkWaits = [];
+function applySink() {
+  if (!set) return;
+  const hit = pickSink(set.sink, sinks);
+  sinkNow = hit;
+  if (hit && set.sink && (hit.id !== set.sink.id || (hit.label && hit.label !== set.sink.label))) {
+    set.sink = { id: hit.id, label: hit.label || set.sink.label || '' };
+    store.save('settings', set);
+  }
+  if (earWin && !earWin.isDestroyed()) earWin.webContents.send('sink', { id: hit?.id || '' });
+  menu();
+}
+function sinksGot(list) {
+  sinks = cleanSinks(list);
+  applySink();
+  const q = sinkWaits; sinkWaits = [];
+  for (const f of q) f(sinks);
+}
+async function freshSinks() {
+  await makeEar();
+  return new Promise(ok => {
+    const done = l => { clearTimeout(t); ok(l); };
+    const t = setTimeout(() => { sinkWaits = sinkWaits.filter(f => f !== done); ok(sinks); }, 1500);
+    sinkWaits.push(done);
+    if (earWin && !earWin.isDestroyed()) earWin.webContents.send('sink', 'list');
+    else { sinkWaits = sinkWaits.filter(f => f !== done); done(sinks); }
+  });
+}
+function setSinkChoice(next) {
+  const was = set.sink ? { ...set.sink } : null;
+  set.sink = next ? { id: next.id, label: next.label } : null;
+  applySink();
+  saveSet();
+  talk.did('your sound output is as it was', () => { set.sink = was; applySink(); saveSet(); });
+}
+async function sinkAsked(r) {
+  const list = await freshSinks();
+  if (r.op === 'default') {
+    if (!set.sink) return answer('I am using the normal Windows output already, {sir}.');
+    setSinkChoice(null);
+    return answer('Certainly, {sir}. I shall use the normal Windows output.');
+  }
+  if (r.op === 'which') {
+    if (set.sink) return answer(sinkNow ? `I am talking through ${sinkNow.label || set.sink.label || 'your chosen output'}, {sir}.` : `You chose ${set.sink.label || 'another output'}, {sir}, but it is not connected right now, so I am using the normal Windows output until it is back.`);
+    return answer('I am using the normal Windows output, {sir}.');
+  }
+  if (r.op === 'list') {
+    const named = list.filter(d => d.label);
+    if (!list.length) return answer('I see no separate sound outputs right now, {sir}.');
+    if (!named.length) return answer('I cannot read the names of your sound outputs yet, {sir}. Try talking to me once with right Ctrl, or pick one from Settings.');
+    const cur = sinkNow ? ` I am using ${sinkNow.label}.` : ' I am using the normal Windows output.';
+    return answer(`I see ${named.map(d => d.label).join(', ')}, {sir}.${cur}`);
+  }
+  const hit = matchSink(r.want, list);
+  if (hit?.one) {
+    setSinkChoice(hit.one);
+    return answer(`Certainly, {sir}. I shall talk through ${hit.one.label}.`);
+  }
+  if (hit?.many) {
+    talk.pending = (_x, y) => {
+      if (cancels(y)) return { say: 'As you wish, {sir}.' };
+      const z = y.replace(/\b(?:the|one|please|number)\b/g, ' ').replace(/\s+/g, ' ').trim();
+      const n = /\b(?:first|1)\b/.test(y) || /^(?:number )?one$/.test(y) ? 0 : /\b(?:second|2|two)\b/.test(z) ? 1 : /\b(?:third|3|three)\b/.test(z) ? 2 : /\blast\b/.test(z) ? hit.many.length - 1 : -1;
+      const one = hit.many.find(d => d.label.toLowerCase() === y) || (n >= 0 ? hit.many[n] : matchSink(z, hit.many)?.one || null);
+      if (!one) return null;
+      setSinkChoice(one);
+      return { say: `Certainly, {sir}. I shall talk through ${one.label}.` };
+    };
+    return answer('Which one, {sir}?', { choices: hit.many.slice(0, 6).map(d => d.label) });
+  }
+  if (list.length && !list.some(d => d.label)) return answer('I cannot read the names of your sound outputs yet, {sir}. Talk to me once with right Ctrl so Windows lets me see their names, then ask again.');
+  if (list.some(d => d.label)) return answer(`I do not see an output matching \u201c${r.want}\u201d, {sir}. I see: ${list.filter(d => d.label).map(d => d.label).join(', ')}.`);
+  return answer('I see no separate sound outputs on this PC right now, {sir}.');
+}
+const voices = []; function noteVoice(t) { voices.push(`${new Date().toLocaleString('en-GB')} ${t}`); if (voices.length > 100) voices.shift(); try { require('fs').writeFileSync(path.join(path.dirname(wishes.file), 'alfred-voice.txt'), voices.join('\n') + '\n'); } catch { /* only a note */ } }
+/** Times his voice without making a sound. */
+async function voiceTest() {
+  const L = [`Voice test, ${new Date().toLocaleString('en-GB')}`], m = mouth, was = { play: m.play, talking: m.talking }; let t = Date.now(); L.push('Ready: ' + await m.ready() + ` after ${Date.now() - t} ms`); m.play = p => { L.push(`${p.took} ms for ${(p.samples.length / p.rate).toFixed(1)} s of speech, ${Date.now() - t} ms after the start`); setImmediate(() => m.played(p.id)); }; m.talking = () => {};
+  for (const q of ['It is ten past three, sir.', 'Certainly, sir. I shall remind you in twenty minutes. Is there anything on your mind this morning? The kettle is quite ready.']) { t = Date.now(); L.push('---'); m.say(q); await pause(9000); }
+  t = Date.now(); const a = await brain.ready(set.model); if (a) for (const q of ['What is the capital of Portugal?', 'Tell me one short fact about bees.']) { let f = 0; t = Date.now(); const r = await Brain2(q, () => { f ||= Date.now() - t; }); L.push('---', `AI: first word ${f} ms, all ${Date.now() - t} ms, ${r.length} letters`); }
+  Object.assign(m, was); try { require('fs').writeFileSync(path.join(path.dirname(wishes.file), 'alfred-voice-test.txt'), L.join('\n') + '\n'); } catch { /* only a note */ }
+}
+/** One question to a copy of the AI, so the real conversation stays clean */
+function Brain2(q, on) { const b = new Brain({ act: {}, start: false }); Object.assign(b, { base: brain.base, model: brain.model, list: brain.list }); return b.ask(q, { name: sir(), say: on }).then(r => r.text); }
+// How long he needed, for his builders. Never what was said.
+const hears = []; function noteHear(sec, ms) { hears.push(`${new Date().toLocaleString('en-GB')} ${sec.toFixed(1)} s of speech, words after ${(ms / 1000).toFixed(2)} s`); if (hears.length > 100) hears.shift(); try { require('fs').writeFileSync(path.join(path.dirname(wishes.file), 'alfred-hearing.txt'), hears.join('\n') + '\n'); } catch { /* only a note */ } }
+/** Tests his ears without a microphone: Windows reads made-up sentences into a file and he writes down what he hears. */
+async function hearTest() {
+  const fs = require('fs'), L = [`Hearing test, ${new Date().toLocaleString('en-GB')}`], out = path.join(path.dirname(wishes.file), 'alfred-hearing-test.txt'), T = ['What time is it?', 'Remind me to water the plants in twenty minutes.', 'Go to the other monitor.', 'Set a reminder every Tuesday and Friday at quarter past six in the evening for the choir.', 'What is fifteen percent of eighty?']; const save = () => fs.writeFileSync(out, L.join('\n') + '\n');
+  try { const f = ear.find(); L.push(f ? 'Uses ' + path.basename(f.model) + (f.exe.includes('gpu') ? ' on the graphics card' : ' on the processor') : 'No speech recogniser found'); const t0 = Date.now(); L.push('Ready: ' + await ear.ready() + ', after ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s'); save();
+    for (const [i, t] of T.entries()) { const w = path.join(app.getPath('temp'), `alfred-ear-${i}.wav`); await new Promise((ok, no) => require('child_process').execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${w.replace(/'/g, "''")}', (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono))); $s.Speak('${t}'); $s.Dispose()`], { windowsHide: true, timeout: 20000 }, e => e ? no(e) : ok())); const b = fs.readFileSync(w); fs.unlinkSync(w); const s = Date.now(), x = await ear.text(b, 2); L.push(`${((Date.now() - s) / 1000).toFixed(2)} s | said: ${t} | heard: ${x}`); save(); }
+    const u = await meter().read(); L.push(USE.line(u));
+  } catch (e) { L.push('Stopped: ' + e.message); } save();
+}
+
+// ---------- the simple first start ----------
+const FIRST = [
+  { ask: () => 'What may I call you? You can also write a name.', choices: ['Sir', 'Madam', 'Nothing', 'Skip'], got: t => { const n = t.trim().replace(/^(call me|i am|i'm|my name is)\s+/i, '').replace(/[.!]$/, '').slice(0, 30); set.sir = /^(nothing|none)$/i.test(n) ? '' : /^(sir|madam)$/i.test(n) ? n.toLowerCase() : n; return true; } },
+  { ask: () => 'How large shall I be?', choices: ['Small', 'Normal', 'Large', 'Skip'], got: t => { const m = t.toLowerCase().match(/small|normal|large|big|medium/); if (!m) return false; setSize({ big: 'large', medium: 'normal' }[m[0]] || m[0]); return true; } },
+  { ask: () => 'Shall I start quietly with Windows?', choices: ['Yes', 'No'], got: t => { const y = yesNo(t); if (y === null) return false; setLogin(y); return true; } }
+];
+function first(t) { const f = FIRST[set.step]; if (!/^skip\b/i.test(t) && !f.got(t)) return reply(S(`I did not follow, {sir}. ${f.ask()} You can also write skip.`), { choices: f.choices }); set.step++; saveSet(); push(); if (set.step < FIRST.length) reply(S(`Very good, {sir}. ${FIRST[set.step].ask()}`), { choices: FIRST[set.step].choices }); else { reply(S('All ready, {sir}. Try: remind me in 5 minutes to stretch.')); words(S('At your service, {sir}.')); } }
+const greet = () => { const h = new Date().getHours(); return `Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}`; };
+
+// ---------- memories ----------
+// ---------- the pop-up "Your day": calendar and important emails together ----------
+const cardNow = () => { const now = new Date(), a = new Date(now.getFullYear(), now.getMonth(), now.getDate()), b = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), c = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2); return CARD.dayCard({ now, events: calendar.between(a, b), later: [...calendar.between(b, c), ...reminders.list().filter(r => r.kind !== 'timer' && r.at >= +b && r.at < +c).map(r => ({ title: r.text.replace(/ at \d\d:\d\d$/, ''), start: new Date(r.at), end: new Date(r.at), day: false }))], reminders: reminders.list() }); };
+// Everything he shows goes to the main monitor. Windows keeps a window behind the others when a program opens it by itself, so it stays on top until the user has clicked something else.
+const boxScreen = () => mainScreen() || screen.getPrimaryDisplay();
+const boxAt = (width, height) => { const a = boxScreen().workArea, w = Math.min(width, a.width - 20), h = Math.min(height, a.height - 20); return { x: Math.round(a.x + (a.width - w) / 2), y: Math.round(a.y + (a.height - h) / 2), width: w, height: h }; };
+function toFront(w) { if (!w || w.isDestroyed()) return; w.frontAt = Date.now(); w.setAlwaysOnTop(true, 'floating'); if (w.isMinimized()) w.restore(); w.show(); w.moveTop(); w.focus(); if (!w.frontRule) { w.frontRule = true; w.on('blur', () => { if (!w.isDestroyed()) w.setAlwaysOnTop(false); }); } }
+function openDay() {
+  if (busy) return; if (dayWin) { placeWin(dayWin, boxAt(dayWin.getBounds().width, dayWin.getBounds().height)); toFront(dayWin); showDay(); dayMail(); return; }
+  const box = boxAt(960, 510), { width, height } = box;
+  const w = dayWin = new BrowserWindow(opts({ width, height, title: 'Your day', skipTaskbar: false, icon: img({ colour: 'white', back: true }), transparent: false, backgroundColor: '#111317', thickFrame: true, hasShadow: true, roundedCorners: true })); placeWin(w, box); w.setMenu(null); w.loadFile(page('day.html')); w.on('closed', () => { if (dayWin === w) dayWin = null; });
+}
+const showDay = () => { if (!dayWin || dayWin.isDestroyed()) return; try { dayWin.webContents.send('state', cardNow()); } catch (e) { logErr('day: ' + e.message); } }; setInterval(() => { if (dayWin) showDay(); }, 20000);
+let dayMails = [], dayMailT = 0, dayMailV = null, dayMailBusy = false;
+/** The two that matter most of the last days. The AI only gives back numbers, so an email can not make him do anything. */
+async function dayMail() {
+  const put = v => { if (dayWin && !dayWin.isDestroyed()) dayWin.webContents.send('mails', v); }; if (!mail?.there) return put({ list: [], none: 'No Thunderbird inbox on this PC' }); if (dayMailV && Date.now() - dayMailT < 3e5) return put(dayMailV); if (dayMailBusy) return put({ wait: true }); put({ wait: true }); dayMailBusy = true;
+  try {
+    const days = set.mailDays || 7, l = await mail.latest({ max: 60, since: new Date().setHours(0, 0, 0, 0) - (days - 1) * 864e5 }), newest = (await mail.latest({ max: 1 }))[0], old = newest && Date.now() - newest.at > 12 * 36e5 ? `The newest one here is from ${ago(newest.at)}. Open Thunderbird to fetch new ones.` : '', ai = l.length && set.model !== 'off' && await brain.ready(set.model), top = ai ? (await brain.weigh(l.slice(0, 40))).slice(0, 2) : [];
+    dayMails = top; dayMailV = { list: top.map((m, id) => ({ id, from: m.from, subject: m.subject })), others: Math.max(0, l.length - top.length), hint: top.length ? old : '', none: !l.length ? 'No new emails' : ai ? 'No important emails' : 'My local AI is not running, so I cannot sort them', more: old || (l.length ? 'The others can wait.' : '') }; dayMailT = ai || !l.length ? Date.now() : 0; put(dayMailV);
+  } catch (e) { logErr('day emails: ' + e.message); put({ list: [], none: 'I could not read your emails just now' }); } finally { dayMailBusy = false; }
+}
+async function dayRead(id) {
+  const m = dayMails[id], put = text => { if (dayWin && !dayWin.isDestroyed()) dayWin.webContents.send('mailtext', { id, text }); }; if (!m) return; lastMail = m;
+  try { const text = mail.text(m); if (!text) return put(`${m.subject}\n\nThere is no text in it that I can read.`); if (set.model === 'off' || !await brain.ready(set.model)) return put(`${m.subject}\n\n${text.slice(0, 600)}`); put(`${m.subject}, ${ago(m.at)}\n\n${await brain.digest(m, text, { style: 'short' }) || text.slice(0, 600)}`); } catch (e) { logErr('day email: ' + e.message); put('I could not read that one just now.'); }
+}
+function openMemories() { if (mem) { placeWin(mem, boxAt(mem.getBounds().width, mem.getBounds().height)); toFront(mem); return; } mem = new BrowserWindow({ ...boxAt(860, 560), minWidth: 420, minHeight: 420, backgroundColor: '#111317', title: "Alfred's memories", icon: img({ colour: 'white', back: true }), webPreferences: opts().webPreferences }); mem.setMenu(null); mem.loadFile(page('memory.html')); mem.once('ready-to-show', () => toFront(mem)); mem.on('closed', () => { mem = null; }); }
+function showMemories() { if (mem) mem.webContents.send('memories', memory.active.map(m => ({ id: m.id, text: m.text, dot: m.dot, strength: memory.strength(m), when: `${longDate(new Date(m.made))}${m.uses ? `, used ${m.uses === 1 ? 'once' : m.uses + ' times'}` : ''}` })).reverse()); }
+
+// ---------- settings and menu ----------
+function settingsState() {
+  const models = brain?.list || [];
+  const model = set.model === 'off' ? 'off' : (set.model && models.includes(set.model) ? set.model : brain?.model || null);
+  return { size: set.size, day: set.day, button: set.button, login: !!set.login, model, models, online: set.online, aloud: set.aloud, talk: set.talk, orders: set.orders, sink: set.sink || null, sinkNow, sinks, buildersPC, smart: models.includes(SMART) };
+}
+function openSettings() { if (cfg) { placeWin(cfg, boxAt(cfg.getBounds().width, cfg.getBounds().height)); toFront(cfg); return; } cfg = new BrowserWindow({ ...boxAt(560, 640), minWidth: 440, minHeight: 420, backgroundColor: '#111317', title: "Alfred's settings", icon: img({ colour: 'white', back: true }), webPreferences: opts().webPreferences }); cfg.setMenu(null); cfg.loadFile(page('settings.html')); cfg.once('ready-to-show', () => toFront(cfg)); cfg.on('closed', () => { cfg = null; }); freshSinks().then(showSettings).catch(() => {}); }
+function showSettings() { if (cfg && !cfg.isDestroyed()) cfg.webContents.send('settings', SETTINGS.rows(settingsState())); }
+function applySetting(id, v) {
+  if (id === 'size') setSize(v);
+  else if (id === 'day') { set.day = v; dayAt = 0; saveSet(); push(); }
+  else if (id === 'button') { set.button = v; saveSet(); showLaunch(); }
+  else if (id === 'spot') { set.spot = null; saveSet(); showLaunch(); }
+  else if (id === 'login') setLogin(v);
+  else if (id === 'model') { if (v === 'off') { brain.free(); set.model = 'off'; saveSet(); } else if (v === 'on') { set.model = null; saveSet(); warmT = 0; warmUp(); } else { brain.free(); set.model = v; warmT = 0; saveSet(); } }
+  else if (id === 'orders') { set.orders = v; saveSet(); }
+  else if (id === 'smarter') smarter();
+  else if (id === 'bigTest') bigTest();
+  else if (id === 'stressTest') stressTest();
+  else if (id === 'checkPC') checkPC();
+  else if (id === 'online') { set.online = v; talk.team = set.online !== false; saveSet(); }
+  else if (id === 'aloud') { set.aloud = v; if (v === 'never') mouth.hush(); saveSet(); }
+  else if (id === 'sink') { const d = sinks.find(x => x.id === v); if (v === 'normal' || d) { setSinkChoice(d || null); if (set.aloud !== 'never') speak(S(d ? 'I shall talk from here, {sir}.' : 'Back to the normal sound, {sir}.')); } }
+  else if (id === 'talk') { set.talk = v; saveSet(); }
+}
+const saveSet = () => { store.save('settings', set); menu(); showSettings(); };
+function setSize(s) { set.size = s; saveSet(); if (shown) putRing(display); push(); }
+function setLogin(on) { set.login = on; if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on }); saveSet(); }
+let demo = 0;
+async function demoJobs() { const me = ++demo, go = async (name, total, ms, est) => { const id = jobs.start(name, { kind: 'demo-' + name, total, estimate: est }); for (let i = 1; i <= total; i++) { await pause(ms); if (me !== demo) return; jobs.update(id, i); push(); } jobs.finish(id); push(); if (total === 90) finished(S('The big one is finished, {sir}. This was only a demonstration.')); }; call(false); go('Demo: 12 emails', 12, 250, null); go('Demo: 20 pages', 20, 450, null); go('Demo: 90 files', 90, 220, 6e4); }
+// ---------- a look at this PC: reads only, installs nothing ----------
+let checking = false;
+async function checkPC() {
+  if (checking) return; checking = true; const me = ++demo, fs = require('fs'); openChat(); reply(S('I am looking at your PC, {sir}. Nothing will be changed.'));
+  const s = await pc.specs(), screens = screen.getAllDisplays().map(d => ({ w: Math.round(d.size.width * d.scaleFactor), h: Math.round(d.size.height * d.scaleFactor), scale: d.scaleFactor, hz: Math.round(d.displayFrequency || 0) })), list = (await brain.ready(set.model), await pc.models()), g = s.gpus[0];
+  const done = tests => { const f = path.join(app.getPath('userData'), 'PC check.txt'); fs.writeFileSync(f, pc.report(s, screens, list, tests)); checking = false; const best = tests.filter(t => !t.error && t.asked).sort((a, b) => b.right - a.right)[0]; finished(S('The PC check is ready, {sir}.')); reply(S(best && best.right < 8 ? `None is good enough yet, {sir}. ${best.model} came closest: ${best.right} of ${best.asked} right. The full list is in the file I opened.` : best ? `${best.model} did best, {sir}: ${best.right} of ${best.asked} right. The full list is in the file I opened.` : 'The full list is in the file I opened, {sir}.')); if (!process.env.ALFRED_TEST) shell.openPath(f); return f; };
+  reply(g ? `${g.name}${g.gb ? `, ${g.gb} GB` : ''}. ${s.ram ? `Normal memory: ${s.ram} GB.` : ''}` : S('I could not read the graphics card, {sir}.'));
+  if (!list?.length) return done([]);
+  ask(`I found ${list.length} local AI${list.length > 1 ? 's' : ''}, {sir}. Shall I time ${list.length > 1 ? 'them' : 'it'}? It uses the graphics card for a few minutes.`, y => { if (!y) { done([]); return 'As you wish, {sir}.'; } (async () => { const id = jobs.start('Timing the local AI', { kind: 'pc-check', total: list.length * (pc.ASK.length + 1) }), out = []; let n = 0; for (const m of list) { if (me !== demo) break; out.push(await pc.time(m.name, { base: m.base, step: () => { jobs.update(id, ++n); push(); }, stopped: () => me !== demo })); n = out.length * (pc.ASK.length + 1); jobs.update(id, n); } if (me === demo) jobs.finish(id); push(); done(out); })(); return 'Very good, {sir}. You can keep working.'; });
+}
+function menu() {
+  if (!tray) return; const M = (label, click, x = {}) => ({ label, click, ...x });
+  tray.setContextMenu(Menu.buildFromTemplate([
+    M('Call or hide Alfred', () => shown ? hide() : call()), M('Open the chat', openChat), M('Show memories', openMemories), { label: 'Private folders', submenu: [M('Keep a folder private\u2026', keepPrivate), ...(set.private || []).map(f => M('Search again: ' + path.basename(f), () => { set.private = set.private.filter(x => x !== f); saveSet(); }))] }, M('Open the list of things to teach him', () => { wishes.write(); shell.openPath(wishes.file); }), { type: 'separator' },
+    { label: 'Show me', submenu: [M('Thinking', () => { call(false); thinking(true); setTimeout(() => thinking(false), 9000); }), M('He needs an answer', () => { openChat(); ask('Shall I show you the memories, {sir}?', y => { if (y) openMemories(); return y ? 'Here they are, {sir}.' : 'As you wish, {sir}.'; }); }), M('News: an email', () => newsIn('mail', S('This is how an email looks, {sir}.'))), M('News: calendar', () => newsIn('clock', S('This is how a calendar change looks, {sir}.'))), M('A finished job', () => finished(S('This is how a finished job looks, {sir}.'))), M('Three jobs at once', demoJobs), M('Fly to the other monitor', async () => { if (!shown) { call(false); await pause(1200); } const t = await move(); if (t) words(t); }), M('First start again', () => { set.step = 0; saveSet(); begin(); })] },
+    M('My day', openDay),
+    M('Settings', openSettings),
+    { type: 'separator' }, M('Stop everything', () => { demo++; team.stop(); long?.abort(); brain.stop(); mouth.hush(); jobs.list = []; light(null, 0); push(); hide(); closeChat(); }), M('Quit Alfred', () => app.quit())
+  ]));
+}
+function begin() { shown = true; putRing(screen.getPrimaryDisplay()); push(); ring.webContents.send('gather'); awake(30); setTimeout(() => words(S(`${greet()}. I am Alfred.`), 6), 2600); setTimeout(() => { openChat(); reply(FIRST[set.step].ask(), { choices: FIRST[set.step].choices }); }, 5200); }
+
+ipcMain.on('ui', (e, what, v) => {
+  const w = BrowserWindow.fromWebContents(e.sender); if (!w) return;
+  if (w === launch) { if (what === 'ready') { launch.ready = true; showLaunch(); pushLaunch(true); } if (what === 'open') { grab = null; openChat(); } if (what === 'drag') drag(v); return; }
+  if (w === ring) { if (what === 'ready') { ringReady = true; lastState = ''; push(); if (set.step < FIRST.length && !shown) begin(); else if (!shown && set.shown !== false) { putRing(freeDisplay()); shown = true; quietAt = 0; push(); } } if (what === 'faded') { overlay.faded(); return; } if (what === 'spots' && Array.isArray(v)) { spots = v.filter(s => Array.isArray(s) && s.length === 4 && s.every(Number.isFinite)).slice(0, 4); return; } if (what === 'tick' || what === 'untick') { const i = todo.d.items.find(q => q.id === +v); if (i) { if (what === 'tick') { if (todo.finish(i.id)) talk.did(`${i.text} is back on the list`, () => todo.reopen(i.id)); } else todo.reopen(i.id); dayAt = 0; awake(); push(); desk(true); alive(); } return; } if (what === 'asleep' && !shown && !jobs.view().length && !overlay.onTop) ring.hide(); return; }
+  if (w === chat) { if (what === 'reporting') { reporting = v === true; return; } if (what === 'mic') { if (phase === 'on') { if (micOn) earStop(); } else if (phase === 'idle' || phase === 'skip') { micOn = true; earStart(); } return; } if (what === 'draft') { chat.webContents.send('draft', draftOf(v)); return; } if (what === 'report' && typeof v === 'string' && v.trim()) { reporting = false; sendReport(v); return; } if (what === 'ready') { chatReady = true; const c = CHATSIZE.clampSize(set.chatSize, spotAt().a); chatW = c.w; chatOpenH = c.h; chat.webContents.send('chatsize', { w: chatW, h: chatOpenH, maxW: c.maxW, maxH: c.maxH }); chat.webContents.send('old', { log: chatLog.slice(-8), choices: waitingChoices, sir: sir() }); desk(true); sizeChat(); focusChat(); } if (what === 'said' && typeof v === 'string') { byVoice = false; mouth.hush(); said(v.slice(0, 500)); } if (what === 'close') { mouth.hush(); closeChat(); } if (what === 'left') goneChat(); if (what === 'height' && Number.isFinite(v)) { chatH = v; sizeChat(); } if (what === 'chatsize' && v && typeof v === 'object') { const a = spotAt().a, c = CHATSIZE.clampSize({ w: v.w ?? chatW, h: v.openH ?? chatOpenH }, a); chatW = c.w; chatOpenH = c.h; if (Number.isFinite(v.h)) chatH = v.h; sizeChat(); if (v.save) { set.chatSize = { w: chatW, h: chatOpenH }; store.save('settings', set); } return; } if (what === 'tick') { const i = todo.open.find(x => x.id === +v); if (i) { todo.finish(i.id); talk.did(`${i.text} is back on the list`, () => todo.reopen(i.id)); const nx = todo.today()[0]; answer(`Well done, {sir}.${nx ? ` ${nx.text} is next.` : ' The list is empty.'}`); alive(); } return; } if (what === 'untick') { todo.reopen(+v); alive(); return; } if (what === 'unremind') { reminders.remove(+v); reply(S('Undone, {sir}.')); return; } if (what === 'unremember' && /^w\d+$/.test(v)) { wishes.remove(+v.slice(1)); reply(S('Off the list, {sir}.')); return; } if (what === 'unremember') { memory.forget(+v); showMemories(); push(); reply(S('Forgotten, {sir}.')); } return; }
+  if (w === earWin) { if (what === 'ready') earReady(); if (what === 'ear') earSays(v || {}); return; }
+  if (w === mem) { if (what === 'ready') showMemories(); if (what === 'forget') { memory.forget(+v); showMemories(); push(); } if (what === 'toai') { const m = memory.get(+v); if (m && wishes.add(m.text, 'idea')?.item) { memory.forget(m.id); showMemories(); push(); } } return; }
+  if (w === dayWin) { if (what === 'ready') { showDay(); if (!dayWin.isVisible()) toFront(dayWin); dayMail(); } if (what === 'height' && Number.isFinite(v)) { const b = dayWin.getBounds(), a = screen.getDisplayMatching(b).workArea, h = Math.round(Math.max(300, Math.min(v, a.height - 20))); if (h !== b.height) { const y = dayWin.isVisible() ? b.y : a.y + (a.height - h) / 2; placeWin(dayWin, { ...b, height: h, y: Math.round(Math.max(a.y, Math.min(y, a.y + a.height - h))) }); } } if (what === 'close') dayWin.close(); if (what === 'mail' && Number.isInteger(v)) dayRead(v); return; }
+  if (w === cfg) { if (what === 'ready') showSettings(); if (what === 'close') cfg.close(); if (what === 'set' && v && typeof v === 'object' && SETTINGS.check(v.id, v.value, settingsState())) applySetting(v.id, v.value); return; }
+  if (what === 'ready' && w.readyFor) w.readyFor();
+});
+app.on('web-contents-created', (_e, c) => { c.setWindowOpenHandler(() => ({ action: 'deny' })); c.on('will-navigate', e => e.preventDefault()); });
+app.on('second-instance', () => call()); app.on('window-all-closed', () => {}); app.on('before-quit', () => { app.quitting = true; team.stop(); brain?.quit(); ear?.free(); mouth?.end(); if (store) store.save('chat', chatLog); clearTimeout(ticking); clearTimeout(freeT); for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.destroy(); }); // no waiting for hidden windows
+app.whenReady().then(() => {
+  session.defaultSession.setSpellCheckerEnabled(false);
+  const isEar = w => !!earWin && !earWin.isDestroyed() && w === earWin.webContents;
+  session.defaultSession.setPermissionRequestHandler((w, p, ok, d) => ok(isEar(w) && (p === 'speaker-selection' || (p === 'media' && (d.mediaTypes || []).every(t => t === 'audio'))))); // only his ears, only sound
+  session.defaultSession.setPermissionCheckHandler((w, p, _o, d) => isEar(w) && (p === 'speaker-selection' || (p === 'media' && d?.mediaType !== 'video'))); // lets earWin read output labels and use setSinkId, never video
+  session.defaultSession.webRequest.onBeforeRequest((d, ok) => ok({ cancel: !/^(file|devtools|data|blob):/.test(d.url) })); // stage 1 needs no internet, so none is allowed
+  const codec = safeStorage.isEncryptionAvailable() ? { encrypt: s => safeStorage.encryptString(s), decrypt: b => safeStorage.decryptString(b) } : null;
+  store = new Store(path.join(app.getPath('userData'), 'alfred'), codec);
+  set = { sir: 'sir', size: 'normal', step: 0, login: false, key: false, ...store.load('settings', {}) };
+  memory = new Memory(store); todo = new Todo(store); reminders = new Reminders(store); jobs = new Jobs(store); questions = new Questions(); chatLog = store.load('chat', []); memory.fade();
+  brain = new Brain({ act: ACT, start: !process.env.ALFRED_NOSTART, dirs: [set.modelDir, path.join(path.dirname(app.getPath('exe')), 'models'), path.join(path.dirname(app.getPath('exe')), '..', 'models')] }); brain.seed(chatLog);
+  const home = path.dirname(app.getPath('exe')); ear = new Ear({ start: !process.env.ALFRED_NOSTART, dirs: [path.join(home, 'whisper'), path.join(home, '..', 'whisper')] });
+  makeMouth();
+  // the list for his builders: beside the notes for the online AIs when that folder is there, otherwise with his own files
+  const near = path.join(path.dirname(app.getPath('exe')), '..', 'notes-for-outsourced-ai', 'notes-for-claude'), fsx = require('fs');
+  buildersPC = fsx.existsSync(near); wishes = new Wishes(store, path.join(set.wishDir || (fsx.existsSync(near) ? near : app.getPath('userData')), 'alfred-wish-list.md')); if (wishes.open.length) wishes.write();
+  calendar = new Calendar([set.calDir, path.join(home, 'calendar'), path.join(home, '..', 'calendar')]); apps = store.load('apps', []);
+  for (const m of [...memory.active]) if (/^(?:that|this|it)\.?$/i.test(m.text)) memory.forget(m.id); // an old mistake: "remember that" kept only the word "that"
+  for (const i of reminders.d.items) if (nameOf(i.text) !== i.text) { i.text = nameOf(i.text); reminders.save(); }
+  talk = new Talk({ wishes, memory, todo, reminders, jobs, questions, sir, calendar, opens, keys: (w, n) => native.press(w, n), lastSay: () => { for (let i = chatLog.length - 1; i >= 0; i--) if (chatLog[i][1] === 0 && chatLog[i][0] && !/^I have not said anything yet/.test(chatLog[i][0])) return chatLog[i][0]; return ''; }, lastMe: () => { let skip = 1; for (let i = chatLog.length - 1; i >= 0; i--) if (chatLog[i][1] === 1 && chatLog[i][0] && chatLog[i][0] !== '(something private, not kept)') { if (skip) { skip = 0; continue; } return chatLog[i][0]; } return ''; } }); talk.dayPop = () => !!dayWin; talk.myWindows = () => [['day', dayWin], ['memories', mem], ['settings', cfg]].filter(x => x[1]).sort((a, b) => (a[1].frontAt || 0) - (b[1].frontAt || 0)).map(x => x[0]); talk.saveEvent = saveEvent; talk.editEvent = editEvent; talk.finds = true; talk.shares = true; talk.screenNames = () => Object.keys(set.screens?.names || {}); talk.mailDays = n => { const was = set.mailDays; set.mailDays = n; saveSet(); talk.did('emails are checked as before', () => { set.mailDays = was; saveSet(); }); }; talk.running = n => !!look(n, { apps, places: {} })?.one; talk.team = set.online !== false; talk.mail = true; talk.closes = closes; talk.closePage = closePage; mail = new Mail([path.join(app.getPath('appData'), 'Thunderbird', 'Profiles')]); setTimeout(findApps, 15000);
+  if (!set.sorted2) { set.sorted2 = true; store.save('settings', set); let n = 0; for (const m of [...memory.active]) { if (/^you remember (?:that|this|it)$/i.test(m.text)) { memory.forget(m.id); n++; } else if (isRequest(m.text) && !aboutMe(m.text) && !secret(m.text) && wishes.add(m.text, 'idea')?.item) { memory.forget(m.id); n++; } } if (n) noteVoice(`${n} old requests taken out of the memories, ${memory.active.length} stay`); }
+  if (!set.sorted) { set.sorted = true; store.save('settings', set); const l = [...memory.active].filter(m => !secret(m.text) && taskForAI(m.text)); let n = 0; for (const m of l) { const r = wishes.add(m.text, 'idea'); if (r?.item) { memory.forget(m.id); n++; } } if (n) { chatLog.push([S(n === 1 ? 'One of your memories was a wish for my builders, {sir}. I moved it to their list.' : `${n} of your memories were wishes for my builders, {sir}. I moved them to their list.`), 0]); noteVoice(`${n} memories moved to the builders' list, ${memory.active.length} stay`); } }
+  tray = new Tray(img({ colour: 'white', shape: 'ring', mix: 0 })); tray.setToolTip('Alfred'); tray.on('click', () => chatOpen ? closeChat() : Date.now() - chatShut < 500 ? null : (call(!shown), openChat())); menu();
+  makeRing(); makeLaunch(); tick(); logScreen(busy); getReady();
+  setInterval(keyWatch, 30);
+  const lost = () => { if (display && !flying) { putRing(screen.getAllDisplays().find(d => d.id === display.id) || freeDisplay()); push(); } sizeChat(); };
+  for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, lost);
+  powerMonitor.on('resume', () => { lastState = ''; tick(); });
+  if (store.problems.length) reply(S('One of my files was damaged, {sir}. I used the copy from before and kept the damaged one.'));
+  if (process.env.ALFRED_TEST) global.alfredTest = { openDay, setMail: (m, b) => { mail = m; Object.assign(brain, b); dayMailT = 0; }, important, tabs: f => { tabTool = f; },  settings: openSettings, outputs: l => { sinksGot(l); showSettings(); }, call, hide, move, newsIn, finished, ask, smarter, bigTest, hearTest, mouth: () => mouth, voice: v => { byVoice = v; }, setKey: v => { native.rightCtrl = () => v; }, setOther: v => { native.otherKey = () => v; }, thinking, demoJobs, checkPC, said, openChat, openMemories, tick, setBusy: v => { native.screenState = () => v; }, get: () => ({ brain, wishes, shown, busy, set, iconNow, chatLog, display, flying, ring, chat, mem, launch, memory, reminders, questions, jobs, todo }) };
+});

@@ -1,0 +1,29 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'"><title>Alfred's settings</title><link rel="stylesheet" href="base.css"><style>
+body{background:#111317;display:flex;flex-direction:column;height:100vh;font-size:15.5px}
+header{display:flex;align-items:center;gap:9px;padding:15px 22px;background:#181b21;border-bottom:1px solid #292e38;color:#6ea8fe;flex:none}
+header svg{fill:#6ea8fe;flex:none}
+h1{font-size:17px;font-weight:500;margin:0}
+main{flex:1;overflow-y:auto;padding:8px 22px 28px;scrollbar-width:thin;scrollbar-color:#444b5a transparent}
+section{margin-top:20px}
+section:first-child{margin-top:8px}
+h2{margin:0 0 6px;font-size:14.5px;font-weight:500;letter-spacing:.04em;color:#6ea8fe}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px;padding:13px 0;border-top:1px solid #262b35}
+.row:first-of-type{border-top:0}
+.meta{flex:1 1 210px}
+.name{display:block;font-size:15.5px;font-weight:500;color:#eceef2;line-height:1.35}
+.help{display:block;margin-top:2px;font-size:14.5px;color:#aab1bd;line-height:1.4}
+.ctrl{flex:0 1 auto;display:flex;align-items:center}
+.sw{position:relative;width:48px;height:28px;padding:0;border:1px solid #444b5a;border-radius:14px;background:#1d2129;flex:none;transition:background .15s ease,border-color .15s ease}
+.sw:hover{border-color:#6ea8fe}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#c2c9d4;transition:transform .15s ease,background .15s ease}
+.sw[aria-checked="true"]{background:#6ea8fe;border-color:#6ea8fe}
+.sw[aria-checked="true"]::after{transform:translateX(20px);background:#111317}
+.rg{display:flex;flex-wrap:wrap;gap:6px}
+.rg button{min-height:36px;padding:0 13px;border:1px solid #444b5a;border-radius:7px;background:#1d2129;color:#eceef2;font-size:14.5px;white-space:nowrap}
+.rg button:hover{background:#252a34;border-color:#6b7488}
+.rg button[aria-checked="true"]{background:#6ea8fe;border-color:#6ea8fe;color:#111317;font-weight:500}
+.act{min-height:38px;padding:0 14px;border:1px solid #444b5a;border-radius:7px;background:#1d2129;color:#eceef2;font-size:14.5px;white-space:nowrap}
+.act:hover{background:#252a34;border-color:#6ea8fe;color:#fff}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.sw,.sw::after{transition:none}}
+</style></head><body><header><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="2.5" r="1.4"/><circle cx="15.3" cy="4.7" r="1.4"/><circle cx="17.5" cy="10" r="1.4"/><circle cx="15.3" cy="15.3" r="1.4"/><circle cx="10" cy="17.5" r="1.4"/><circle cx="4.7" cy="15.3" r="1.4"/><circle cx="2.5" cy="10" r="1.4"/><circle cx="4.7" cy="4.7" r="1.4"/></svg><h1>Settings</h1></header><main id="list"></main><script src="settings.js"></script></body></html>

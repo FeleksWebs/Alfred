@@ -1,0 +1,6 @@
+'use strict';
+// Draws assets/icon.ico from dots, by code.
+const fs = require('fs'), path = require('path'), { icon } = require('../core/icon'), sizes = [16, 24, 32, 48, 64, 128, 256], imgs = sizes.map(z => { const p = icon({ size: z, back: true, mix: 0 }), h = Buffer.alloc(40), rows = [], mask = Buffer.alloc(Math.ceil(z / 32) * 4 * z); h.writeUInt32LE(40, 0); h.writeInt32LE(z, 4); h.writeInt32LE(z * 2, 8); h.writeUInt16LE(1, 12); h.writeUInt16LE(32, 14); for (let i = 0; i < p.length; i += 4) { const a = p[i + 3]; if (a) for (let k = 0; k < 3; k++) p[i + k] = Math.min(255, p[i + k] * 255 / a); } for (let y = z - 1; y >= 0; y--) rows.push(p.subarray(y * z * 4, (y + 1) * z * 4)); return Buffer.concat([h, ...rows, mask]); });
+const head = Buffer.alloc(6 + 16 * sizes.length); head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4); let off = head.length;
+imgs.forEach((b, i) => { const o = 6 + i * 16; head[o] = sizes[i] % 256; head[o + 1] = sizes[i] % 256; head.writeUInt16LE(1, o + 4); head.writeUInt16LE(32, o + 6); head.writeUInt32LE(b.length, o + 8); head.writeUInt32LE(off, o + 12); off += b.length; });
+fs.writeFileSync(path.join(__dirname, '../assets/icon.ico'), Buffer.concat([head, ...imgs]));

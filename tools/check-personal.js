@@ -1,0 +1,9 @@
+'use strict';
+// Run before every upload. Finds personal details in the project. Your own words go in a private list outside the project:
+//   node tools/check-personal.js C:\path\to\my-private-words.txt      (one word or name on each line)
+const fs = require('fs'), path = require('path'), root = path.join(__dirname, '..'), skip = new Set(['node_modules', 'dist', '.git']);
+const RULES = [['an email address', /\b[\w.+-]+@(?!example\.)[\w-]+\.(?!example\b)[a-z]{2,}\b/i], ['a folder of a Windows user', /[A-Z]:\\+Users\\+(?!<|YourName|Public)[\w .-]+/i], ['a secret key', /\b(?:sk|pk|ghp|gho|github_pat|xox[bp])[-_][\w-]{20,}/], ['a private key', /BEGIN [A-Z ]*PRIVATE KEY/], ['a phone number', /(?<![\d.])(?:\+44|0)7\d{3} ?\d{6}(?!\d)/]];
+const listFile = process.argv[2]; if (listFile) { if (path.resolve(listFile).startsWith(root + path.sep)) { console.error('Keep your private list outside the project folder.'); process.exit(2); } for (const w of fs.readFileSync(listFile, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)) RULES.push(['a word from your private list', new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')]); }
+let bad = 0, n = 0;
+(function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (skip.has(e.name)) continue; const f = path.join(d, e.name); if (e.isDirectory()) { walk(f); continue; } if (/\.(woff2|ico|png)$/.test(e.name) || e.name === 'package-lock.json' || e.name === 'figtree-LICENSE.txt') continue; if (/\.(locked|bak)$|^\.env/.test(e.name)) { console.log(`${path.relative(root, f)}: private file, it must not be here`); bad++; continue; } n++; fs.readFileSync(f, 'utf8').split('\n').forEach((l, i) => { for (const [name, rx] of RULES) if (rx.test(l)) { console.log(`${path.relative(root, f)}, line ${i + 1}: ${name}`); bad++; } }); } })(root);
+console.log(bad ? `\n${bad} found. Do not upload yet.` : `Nothing personal found in ${n} files.`); process.exit(bad ? 1 : 0);

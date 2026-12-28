@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.locked
+*.bak
+.env*
+notes-for-outsourced-ai/
