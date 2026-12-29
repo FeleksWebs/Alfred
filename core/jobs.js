@@ -22,7 +22,8 @@ class Jobs {
       const f = j.total ? j.done / j.total : 0, seen = f > .05 && gone > 3e3 ? gone / f : null; // how long it will really take, from the work done so far
       if (seen && j.promise && seen > j.promise * 1.1) { j.promise = seen * 1.05; r.late = true; j.late = true; }
       const whole = j.promise ?? seen;
-      if (whole === null || whole === undefined) r.text = j.total ? `${j.done} of ${j.total}` : 'Working';
+      if (whole === null || whole === undefined) r.text = j.kind === 'build' ? `${j.why || 'Working'}, ${M(mins(gone))} so far` : j.total ? `${j.done} of ${j.total}` : 'Working';
+      else if (j.kind === 'build') r.text = `${j.why || 'Working'}, ${M(mins(gone))} so far`;
       else if (gone >= whole) { r.text = j.total ? `Almost done, ${j.done} of ${j.total}` : 'Taking longer than usual'; }
       else { r.left = mins(whole - gone); r.text = `${M(r.left)} left`; if (j.late && j.why) r.text += `. ${j.why}`; }
       r.late = !!j.late; return r;

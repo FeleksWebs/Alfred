@@ -17,6 +17,7 @@ Things to write in the chat:
 - Remind me to call the dentist tomorrow at ten
 - Remind me every second Friday at 9 to put the bins out (also: every 3 weeks, on the 5th of every month, every year on 3 May)
 - Remind me every Tuesday at 19:00 for 6 weeks to stretch (also: until March, 5 times in total); move the bins reminder to Friday, or only this week
+- Did I have any reminders yesterday? What was in my calendar last week? Did I miss any reminders? When was my last haircut?
 - Set a timer for ten minutes
 - Add buy rice to my to-do list
 - What's on the to-do list?
@@ -36,6 +37,7 @@ Things to write in the chat:
 - Five minutes of Korean
 - Try another way to disappear; I like this one; appear differently
 - Show me another pop-up (the small window for calendar and emails)
+- Can you read this thing? (He says when he lacks a skill, and asks: write it on the list for his builders?)
 - What have you noticed about me? Stop noticing my music
 - That's all
 
@@ -64,6 +66,7 @@ npm run build    # makes the Windows installer
 | `core/` | Dates, money, sums, memory, to-do, reminders, jobs. Plain code with tests, no AI |
 | `ui/` | The dots, the chat and the memory page |
 | `win/` | A few questions to Windows: is a full-screen program running, is the right Ctrl key down, which programs are open |
+| `boot.js` | Starts him, and brings the old files back when a new skill stops him from starting |
 | `main.js` | Puts it all together |
 
 ## Licences

@@ -57,6 +57,10 @@ function rows(state = {}) {
       items: [['apps', 'Programs I open', 'Which programs, and at what time of day. Never what is inside them.'], ['asks', 'What I ask him', 'Which things I ask for often.'], ['music', 'Music I play', 'The artist shown by Spotify.'], ['calendar', 'My calendar routines', 'Events that come back on the same day.'], ['work', 'How I work', 'When I start and finish, and the program I use most.'], ['mood', 'My mood', 'Only a word such as tired, with the day and time. Never what I said.', 1], ['style', 'Me and my answers', 'What I say about myself, and whether I like answers short, simple or long.', 1], ['tasks', 'How I get jobs done', 'When jobs get finished, and which kinds wait.', 1]].map(([k, name, help, own]) => ({ id: 'notice-' + k, kind: 'switch', name, help: `${help} ${own ? 'He tells you what he learned, and you can say: forget that.' : 'He asks before he remembers anything.'}`, value: !!s.notice?.[k] }))
     },
     {
+      group: 'What he does by himself',
+      items: [['tidy', 'Tidy my lists', 'Takes away jobs that stand there twice. You can say: undo.'], ['prepare', 'Prepare my day', 'Looks at tomorrow, sets a reminder for an event that has none, and tells you when two things overlap. He never changes the calendar.'], ['care', 'Look after himself', 'Restarts himself after some days, only while you are away.'], ['learn', 'Learn while I am away', 'The AI team builds one thing a day that he could not do. It uses some of your AI limit. He asks before it goes in.'], ['character', 'Small remarks', 'Now and then a remark of his own, at most two a day.']].map(([k, name, help]) => ({ id: 'self-' + k, kind: 'switch', name, help, value: !!s.self?.[k] })).concat([{ id: 'away', kind: 'choice', name: 'Disappear when not used', help: 'The circle goes away by itself. Hold right Ctrl, or say: come back.', value: String(s.away ?? 5), options: [['0', 'Never'], ['2', '2 min'], ['5', '5 min'], ['15', '15 min'], ['60', '1 hour']] }, { id: 'journal', kind: 'switch', name: 'Remember our talks', help: 'Keeps our talks for 90 days, on this PC only, and writes a short summary of each day. You can say: what did we talk about yesterday, or: delete our conversations.', value: s.journal !== false }])
+    },
+    {
       group: 'This PC',
       items: [
         { id: 'login', kind: 'switch', name: 'Start with Windows', help: 'Start Alfred automatically when you sign in to Windows.', value: !!s.login },
@@ -70,6 +74,7 @@ function rows(state = {}) {
       group: 'For the builders',
       items: [
         { id: 'orders', kind: 'switch', name: 'Let the builders start tests', help: 'Allow the builders to start safe tests from the notes folder.', value: s.orders !== false },
+        { id: 'learning', kind: 'switch', name: 'Tell the builders what went wrong', help: 'Writes down what he did not understand, without names, numbers or private subjects.', value: s.learning !== false },
         { id: 'bigTest', kind: 'button', name: 'Run the big test', help: 'Test all local AIs on standard questions without touching your lists.', value: null, label: 'Run' },
         { id: 'stressTest', kind: 'button', name: 'Run the stress test', help: 'Run a long reliability test on the current local AI.', value: null, label: 'Run' }
       ]

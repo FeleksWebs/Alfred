@@ -8,7 +8,7 @@ const sameTime = (at, t) => { const m = at.getHours() * 60 + at.getMinutes(), z 
 const sameDay = (w, texts, now) => { const day = d => d.toDateString(), t = texts.map(x => x && parseWhen(times(x), now)).find(x => x?.hasDay); if (t) return !w.hasDay || day(w.at) === day(t.at); const next = new Date(now); next.setHours(w.at.getHours(), w.at.getMinutes(), 0, 0); if (next <= now) next.setDate(next.getDate() + 1); return day(w.at) === day(next); };
 // An address that the user did not say himself is never opened
 const site = /(?:^|\/\/|\s)((?:[a-z0-9-]+\.)+[a-z]{2,})(?:[/:?\s]|$)/i;
-function makeAct({ opens = null, talk, wishes, now = () => new Date(), noted = () => {}, remembered = () => {} }) {
+function makeAct({ opens = null, talk, wishes, now = () => new Date(), noted = () => {}, remembered = () => {}, lack = null }) {
   const byCode = t => { const r = talk().hear(t); talk().pending = null; if (r.act === 'remembered') remembered(r); return { say: r.say || 'That did not work.', card: r.card, final: true }; };
   return {
     // The time comes from what the user really said, not from what the AI made of it. No time said means: ask.
@@ -24,7 +24,7 @@ function makeAct({ opens = null, talk, wishes, now = () => new Date(), noted = (
     show_reminders: () => byCode('show my reminders'), delete_reminder: a => { const r = talk().hear(`delete the ${short(a.which, 80).replace(/^the /i, '')} reminder`); return { say: r.say || 'Not removed. Ask which reminder they mean.', choices: r.choices, final: !!r.say }; },
     add_todo: (a, said = {}) => said.text && aboutHim(said.text) ? { say: talk().s(talk().idea(short(said.text, 300)).say), final: true } : byCode(`add a task: ${short(a.job)}`), show_todo: () => byCode("what's on my list"),
     remember: a => byCode(`remember that ${short(a.fact)}`),
-    cannot_do: a => { const r = wishes().add(short(a.wish, 200), 'cannot'); if (r?.item) noted(r.item.id, r.item.text); return { say: r?.item ? 'Written down for the builders. It was NOT done. Tell the user you cannot do it yet and that it is on the list.' : 'Not written down.' }; },
+    cannot_do: a => { if (lack) { lack(short(a.wish, 200)); return { say: 'It was NOT done. Tell the user in one short sentence that you do not have this skill yet. Offer nothing and promise nothing: the program asks the user what to do next.' }; } const r = wishes().add(short(a.wish, 200), 'cannot'); if (r?.item) noted(r.item.id, r.item.text); return { say: r?.item ? 'Written down for the builders. It was NOT done. Tell the user you cannot do it yet and that it is on the list.' : 'Not written down.' }; },
     calculate: a => { const r = talk().hear(short(a.sum)); return { say: r.unknown ? 'That sum could not be worked out.' : r.say }; }
   };
 }

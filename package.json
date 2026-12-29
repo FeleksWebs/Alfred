@@ -1,8 +1,8 @@
 {
   "name": "alfred-desk-buddy",
-  "version": "0.42.0",
+  "version": "0.47.0",
   "description": "Alfred, a private desktop assistant that works offline.",
-  "main": "main.js",
+  "main": "boot.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
@@ -26,6 +26,7 @@
     "appId": "local.alfred.deskbuddy",
     "productName": "Alfred",
     "files": [
+      "boot.js",
       "main.js",
       "preload.js",
       "core/**",

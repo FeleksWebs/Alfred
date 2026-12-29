@@ -36,6 +36,8 @@ class Memory {
   get(id) { return this.d.items.find(m => m.id === id); }
   use(id) { const m = this.get(id); if (!m || m.status !== 'active') return false; m.uses++; m.used = this.now(); this.save(); return true; }
   forget(id) { const n = this.d.items.length; this.d.items = this.d.items.filter(m => m.id !== id); if (this.d.items.length === n) return false; this.save(); return true; }
+  /** The same memory in better words */
+  reword(id, text) { const m = this.get(id); if (!m || secret(text)) return false; m.text = text[0].toUpperCase() + text.slice(1); m.neat = 1; this.save(); return true; }
   waiting() { return this.d.items.filter(m => m.status === 'waiting'); }
   keep(id) { const m = this.get(id); if (!m || m.status !== 'waiting') return false; m.dot = this.freeDot(); m.status = 'active'; m.used = this.now(); this.save(); return true; }
   /** Only habits fade. Facts, and anything the user asked for, stay until told otherwise. */

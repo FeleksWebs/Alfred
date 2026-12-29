@@ -21,15 +21,16 @@ class Reminders {
     if (busy) return [];
     const t = this.now(), out = []; let old = false;
     for (const i of this.d.items) if (i.repeat && i.state === 'set' && t > i.at + i.repeat.early * 6e4 + 36e5) { this.roll(i); old = true; } // the PC was off and the event is long over
-    for (const i of this.d.items) if (i.state === 'set' && i.next <= t) { i.tries++; if (i.kind === 'timer' || i.tries >= 2) { if (i.repeat) { out.push({ ...i, late: t - i.at }); this.roll(i); continue; } i.state = 'missed'; } else i.next = t + TEN; out.push({ ...i, late: t - i.at }); }
+    for (const i of this.d.items) if (i.state === 'set' && i.next <= t) { i.tries++; if (i.tries === 1) this.past?.rang(i); // see past.js
+      if (i.kind === 'timer' || i.tries >= 2) { if (i.repeat) { out.push({ ...i, late: t - i.at }); this.roll(i); continue; } i.state = 'missed'; } else i.next = t + TEN; out.push({ ...i, late: t - i.at }); }
     if (out.length || old) this.save(); return out;
   }
   waiting(busy) { return busy && this.d.items.some(i => i.state === 'set' && i.next <= this.now()); }
   nextAt() { const n = this.d.items.filter(i => i.state === 'set').map(i => i.next); return n.length ? Math.min(...n) : null; }
   /** Done. A repeating one stays for its next day. */
-  answer(id) { const i = this.d.items.find(x => x.id === id); if (i?.repeat) { if (i.at <= this.now()) this.roll(i); if (!i.repeat) this.d.items = this.d.items.filter(x => x !== i); this.save(); return; } this.remove(id); }
+  answer(id) { this.past?.mark(id, 'done'); const i = this.d.items.find(x => x.id === id); if (i?.repeat) { if (i.at <= this.now()) this.roll(i); if (!i.repeat) this.d.items = this.d.items.filter(x => x !== i); this.save(); return; } this.remove(id); }
   remove(id) { this.d.items = this.d.items.filter(i => i.id !== id); this.save(); }
-  later(id, at) { const i = this.d.items.find(x => x.id === id); if (!i) return false; if (i.repeat) { if (i.at <= this.now()) this.roll(i); if (!i.repeat) this.d.items = this.d.items.filter(x => x !== i); this.add(i.text, at); return true; } Object.assign(i, { at: +at, next: +at, tries: 0, state: 'set' }); this.save(); return true; }
+  later(id, at) { this.past?.mark(id, 'later'); const i = this.d.items.find(x => x.id === id); if (!i) return false; if (i.repeat) { if (i.at <= this.now()) this.roll(i); if (!i.repeat) this.d.items = this.d.items.filter(x => x !== i); this.add(i.text, at); return true; } Object.assign(i, { at: +at, next: +at, tries: 0, state: 'set' }); this.save(); return true; }
   missed() { return this.d.items.filter(i => i.state === 'missed'); }
   list() { return this.d.items.filter(i => i.state === 'set').sort((a, b) => a.at - b.at); }
 }

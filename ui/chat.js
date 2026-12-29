@@ -99,6 +99,7 @@ function stepFx(now) {
   if (expAnim || resizing || pillars.length) fxRaf = requestAnimationFrame(stepFx);
 }
 const open = (on, animate = true) => {
+  if (pn.classList.contains('big')) { pn.classList.add('open'); down(); clocks(); return; }
   const was = pn.classList.contains('open');
   $('up').setAttribute('aria-expanded', on); $('up').setAttribute('aria-label', on ? 'Hide the conversation' : 'Show the conversation');
   if (on === was && !expAnim) { if (on) { down(); clocks(); } return; }
@@ -156,6 +157,15 @@ rz.onpointerdown = e => {
 };
 let sir = ''; const mic = () => { document.querySelector('#er em').textContent = doing.mic ? 'Press again to stop' : 'Let go to send'; const on = doing.mode === 'listen', wait = doing.text === 'One moment'; $('mc').className = on ? 'on' : ''; $('mc').disabled = wait; $('mc').setAttribute('aria-pressed', on); $('mc').lastElementChild.textContent = on ? 'Listening, press to stop' : wait ? 'Writing it down' : 'Talk'; };
 const status = () => { mic(); const m = doing.mode === 'listen' ? 'listen' : typing || doing.mode === 'busy' ? 'busy' : 'calm'; $('pn').dataset.m = m; const t = m === 'listen' ? 'Listening' : typing ? (live && live.textContent === '\u2026' ? 'Thinking' : 'Writing') : doing.text || `At your service${sir ? ', ' + sir : ''}.`; if ($('stt').textContent !== t) $('stt').textContent = t; $('er').children[1].textContent = m === 'listen' ? 'Listening' : 'Hold right Ctrl to talk'; };
+// All the things of the right click on his icon, in one place
+let bigOn = false, info = { hid: false, folders: [] }, sub = ''; const mn = $('mn'), SHOWS = [['thinking', 'Thinking'], ['question', 'A question'], ['mail', 'News: an email'], ['clock', 'News: calendar'], ['finished', 'A finished job'], ['jobs', 'Three jobs at once'], ['fly', 'Fly to the other monitor'], ['first', 'First start again']];
+const go = k => alfred.send('menu', k), btn = (t, f) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; return b; };
+function subs(k) { sub = sub === k ? '' : k; $('sub').hidden = !sub; mn.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-expanded', b.dataset.s === sub)); if (!sub) return; if (sub === 'show') $('sub').replaceChildren(...SHOWS.map(([i, t]) => btn(t, () => go('show:' + i)))); else { const p = document.createElement('p'); p.textContent = info.folders.length ? 'He never searches in these. Click one to let him search there again.' : 'There is no private folder yet.'; $('sub').replaceChildren(p, ...info.folders.map((f, i) => btn(f, () => go('search:' + i))), btn('Keep a folder private\u2026', () => go('keep'))); } }
+const menuOn = on => { if (sub) subs(sub); pn.classList.toggle('mo', on); mn.hidden = !on; $('mb').setAttribute('aria-expanded', on); if (on) open(true); };
+$('mb').onclick = () => menuOn(mn.hidden); $('fs').onclick = () => go(bigOn ? 'small' : 'big');
+mn.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { if (b.dataset.k === 'quit' && !b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Really quit?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Quit'; }, 4000); return; } go(b.dataset.k); }; }); mn.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => subs(b.dataset.s); });
+alfred.on('menu', o => { info = o; $('cb').textContent = o.hid ? 'Show the circle' : 'Hide the circle'; if (sub === 'keep') { sub = ''; subs('keep'); } });
+alfred.on('big', on => { if (on === bigOn) return; bigOn = on; expAnim = null; pn.classList.toggle('big', on); $('fs').setAttribute('aria-label', on ? 'Small chat' : 'Big chat'); $('fs').title = on ? 'Small chat' : 'Big chat'; if (on) { pn.classList.add('open'); pn.style.height = ''; } else if (pn.classList.contains('open')) { pn.style.height = openH + 'px'; sendSize(openW, openH + PAD, openH, false); } menuOn(false); down(); clocks(); });
 $('up').onclick = () => open(!$('pn').classList.contains('open')); $('cl').onclick = () => alfred.send('close');
 $('m').oninput = () => $('go').classList.toggle('on', !!$('m').value.trim());
 addEventListener('keydown', e => { if (e.key === 'Escape') { if (step) report(step - 1); else alfred.send('close'); } });
