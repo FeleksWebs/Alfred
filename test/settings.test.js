@@ -5,11 +5,11 @@ const byId = groups => Object.fromEntries(groups.flatMap(g => g.items).map(i => 
 
 test('group order and conditional sections', () => {
   const normal = rows({});
-  assert.deepEqual(normal.map(g => g.group), ['Looks', 'Voice', 'AI', 'This PC']);
+  assert.deepEqual(normal.map(g => g.group), ['Looks', 'Voice', 'AI', 'What he may notice', 'This PC']);
   assert.ok(byId(normal).smarter);
 
   const builder = rows({ buildersPC: true, smart: true });
-  assert.deepEqual(builder.map(g => g.group), ['Looks', 'Voice', 'AI', 'This PC', 'For the builders']);
+  assert.deepEqual(builder.map(g => g.group), ['Looks', 'Voice', 'AI', 'What he may notice', 'This PC', 'For the builders']);
   assert.equal(byId(builder).smarter, undefined);
   assert.deepEqual(builder.at(-1).items.map(i => i.id), ['orders', 'bigTest', 'stressTest']);
 });

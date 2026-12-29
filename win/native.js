@@ -3,7 +3,7 @@
 const { covers } = require('../core/cover');
 let under = null, moves = 0, kept = 0;
 let keyDown = null, tap = null;
-let bare = null, number = null;
+let seenApps = null; let bare = null, number = null;
 let query = null, key = null, place = null, front = null, error = null;
 if (process.platform === 'win32') {
   try {
@@ -30,6 +30,10 @@ if (process.platform === 'win32') {
     const koffi = require('koffi'), user = koffi.load('user32.dll');
     koffi.struct('ALF_RECT', { left: 'int32_t', top: 'int32_t', right: 'int32_t', bottom: 'int32_t' }); koffi.struct('ALF_MONITOR', { size: 'uint32_t', all: 'ALF_RECT', work: 'ALF_RECT', flags: 'uint32_t' });
     const fg = user.func('intptr_t __stdcall GetForegroundWindow()'), rect = user.func('bool __stdcall GetWindowRect(intptr_t w, _Out_ ALF_RECT *r)'), style = user.func('int32_t __stdcall GetWindowLongW(intptr_t w, int32_t i)'), cls = user.func('int32_t __stdcall GetClassNameW(intptr_t w, _Out_ uint16_t *s, int32_t n)'), from = user.func('intptr_t __stdcall MonitorFromWindow(intptr_t w, uint32_t f)'), info = user.func('bool __stdcall GetMonitorInfoW(intptr_t m, _Inout_ ALF_MONITOR *i)'), pid = user.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t w, _Out_ uint32_t *p)');
+    const kern = koffi.load('kernel32.dll'), openP = kern.func('intptr_t __stdcall OpenProcess(uint32_t a, bool i, uint32_t p)'), closeP = kern.func('bool __stdcall CloseHandle(intptr_t h)'), image = kern.func('bool __stdcall QueryFullProcessImageNameW(intptr_t h, uint32_t f, _Out_ uint16_t *s, _Inout_ uint32_t *n)'), titleOf = user.func('int32_t __stdcall GetWindowTextW(intptr_t w, _Out_ uint16_t *s, int32_t n)'), exes = new Map();
+    const exe = w => { const p = [0]; pid(w, p); if (!p[0] || p[0] === process.pid) return null; if (exes.has(p[0])) return exes.get(p[0]); let v = null; const h = openP(0x1000, false, p[0]); if (h) { const b = new Uint16Array(520), n = [520]; if (image(h, 0, b, n)) v = String.fromCharCode(...b.subarray(0, n[0])); closeP(h); } if (exes.size > 400) exes.clear(); exes.set(p[0], v); return v; };
+    // The program in front, the programs that have a window, and the title of the music program only. Other titles are never read.
+    seenApps = () => { const f = fg(), all = new Set(); let song = null, w = f; for (let i = 0; w && i < 800; i++, w = nextWin(w, 2)) { if (!seenWin(w)) continue; const e = exe(w); if (!e) continue; all.add(e); if (/[\\/]spotify\.exe$/i.test(e) && !song) { const b = new Uint16Array(200), n = titleOf(w, b, 200); song = n > 0 ? String.fromCharCode(...b.subarray(0, n)) : null; } } return { front: f ? exe(f) : null, all: [...all], song }; };
     const nextWin = user.func('intptr_t __stdcall GetWindow(intptr_t w, uint32_t c)'), seenWin = user.func('bool __stdcall IsWindowVisible(intptr_t w)');
     // Is he already behind every open window? Then he must not be moved again, because each move can make the picture flicker.
     under = h => { const b = new Uint16Array(64); let w = nextWin(h, 2); for (let i = 0; w && i < 1500; i++, w = nextWin(w, 2)) { if (!seenWin(w)) continue; const n = cls(w, b, 64), s = String.fromCharCode(...b.subarray(0, Math.max(0, n))); return s === 'Progman' || s === 'WorkerW'; } return true; };
@@ -53,4 +57,5 @@ const otherKey = () => keyDown ? KEYS.some(k => keyDown(k)) : false;
 const SOUND = { up: 0xAF, down: 0xAE, mute: 0xAD, next: 0xB0, back: 0xB1, play: 0xB3 };
 function press(w, n = 1) { if (!tap || !SOUND[w]) return false; for (let i = 0; i < Math.min(n, 20); i++) { tap(SOUND[w], 0, 1, 0); tap(SOUND[w], 0, 3, 0); } return true; }
 const rightCtrl = () => key ? key() : false;
-module.exports = { look, screenState, rightCtrl, otherKey, press, toBack, uncovered, screenNumber, moved: () => `${moves} moves, ${kept} times left alone`, works: () => !!query, error: () => error };
+const programs = () => { try { return seenApps ? seenApps() : null; } catch (e) { error = 'programs: ' + e.message; seenApps = null; return null; } };
+module.exports = { programs, look, screenState, rightCtrl, otherKey, press, toBack, uncovered, screenNumber, moved: () => `${moves} moves, ${kept} times left alone`, works: () => !!query, error: () => error };

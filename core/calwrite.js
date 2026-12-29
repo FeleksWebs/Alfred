@@ -2,16 +2,16 @@
 // Adds or removes one event in local .ics calendar files (Thunderbird-compatible).
 // Plain code decides everything: dates, times, file choice, escaping, folding and rollback.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { read } = require('./calendar');
+const { p2, cap, stripPolite, escIcs, fmtDate, fmtUtc, fold, makeBackup, restoreBackup, fmtLocal } = require('./calfile');
+const { read, times: eventTimes } = require('./calendar');
 const { parseWhen, longDate, clock, midnight, addDays } = require('./dates');
 const { digits, times } = require('./words');
+const WHEN = require('./calwhen'), ENDS = require('./ends');
 
 const CODE = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 const FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const D = '(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday|s)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)';
 const dayNum = s => ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa'].indexOf(s.slice(0, 2).toLowerCase());
-const p2 = n => String(n).padStart(2, '0');
-const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 
 // Phrases that reject non-add requests (queries, reminders, lists, deletes, edits)
 const NO_LEAD = /^(?:what(?:'s|s)?|when(?:'s|s)?|where(?:'s|s)?|who(?:'s|s)?|why|how|which|is|are|was|were|do|does|did|am|have|has|show|list|read|check|tell|open|view|see|look|find|search|delete|remove|cancel|clear|erase|drop|move|reschedule|change|edit|update|rename|shift|postpone|undo|remind|don't let me forget|do not let me forget|forget|remember)\b/i;
@@ -28,20 +28,6 @@ const EVEN_ADD = /^(?:add|put(?:\s+in)?|create|make|set(?:\s+up)?|new)\s+(?:a |a
 const HAS_WHEN = /\b(?:every|each|tomorrow|today|tonight|calendar|diary|agenda|schedule|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday|s)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b|\d{1,2}[:.]\d{2}|\b\d{1,2}\s*[ap]m\b/i;
 const LEAD_EVENT = /^(?:add|put(?:\s+in)?|create|make|set(?:\s+up)?|new)\s+(?:a |an |my |the )?(?:new )?(?:calendar\s+(?:event|reminder)|event|even(?=(?:\s+for\s+me\b)?(?:\s+(?:for|on|at|in|every|each|tomorrow|today|next|this|about|called|named|titled)\b|\s*:)))\b(?:\s+for\s+me\b)?(?:\s*(?:for|about|called|named|titled|:)\s*)?/i;
 const WHOLE_DAY_WORD = /\b(?:birthday|bday|anniversary|holiday|vacation|day off|bank holiday|public holiday|annual leave|wedding day|name day|christmas|easter)\b/i;
-
-/** Removes spoken filler and politeness from the start and end of a sentence. */
-function stripPolite(raw) {
-  let t = String(raw || '').trim().replace(/[\u2018\u2019]/g, "'").replace(/[.!?]+$/, '').trim(), was;
-  do {
-    was = t;
-    t = t.replace(/^(?:(?:hey|hi|oh|listen|like)(?=,)|(?:hey|hi)(?=\s+(?:can|could|would|will) you)|(?:hey |ok |okay )?alfred|no,?\s+i (?:mean|meant)|i (?:mean|meant)|sorry|actually|well|u[mh]+|erm|so|and|then|now|okay|ok|please|(?:can|could|would|will|may|shall)\s+(?:you|we|i)(?:\s+please)?|i(?:'d| would) like(?:\s+you)?(?:\s+to)?|i (?:want|need)(?:\s+you)?(?:\s+to)?|let'?s|let us)[,.!]?\s+(?=\S)/i, '');
-  } while (t !== was);
-  do {
-    was = t;
-    if (t.split(/\s+/).length > 2) t = t.replace(/,?\s+(?:please|for me|real quick|quickly|right now|if you can|will you|would you|thank you|thanks|okay|ok|alfred)$/i, '');
-  } while (t !== was);
-  return t.trim();
-}
 
 /** Extracts an RRULE string and (when specific weekdays/daily) day numbers 0..6. */
 function extractRepeat(s) {
@@ -257,6 +243,10 @@ function ask(text, now = new Date()) {
   }
   s = s.replace(/\b(?:to|in|into|on|onto)\s+(?:my |the )?(?:calendar|diary|agenda|schedule)\b\s*:?/gi, ' ');
   if (isCalRem) s = s.replace(/^(?:a |an |my |the )?(?:new )?(?:calendar\s+)?reminders?\b(?:\s+for\s+me\b)?(?:\s*(?:for|about|called|named|titled|:)\s*)?/i, '');
+  const stop = ENDS.take(s, now); if (stop) s = stop.s; // "for 6 weeks", "until March"
+  const several = WHEN.span(digits(s).replace(/\s+/g, ' ').trim(), now); // before times(), which reads "4 to 9" as a clock
+  if (several) s = several.s.replace(/\b(?:from )?(\d{1,2}) to (\d{1,2})\b/i, 'from $1 to $2');
+  s = WHEN.plain(s, now);
   s = times(digits(s)).replace(/\s+/g, ' ').trim().replace(/^put(?=\s|$)\s*/i, '');
 
   // Explicit whole-day wording
@@ -267,7 +257,8 @@ function ask(text, now = new Date()) {
   }
 
   // Repeat rule
-  const rep = extractRepeat(s);
+  const rep = WHEN.rule(s) || extractRepeat(s);
+  if (rep.repeat || several) rep.s = rep.s.replace(/\b(?:starting|beginning)(?: (?:from|on))?\s+(?=(?:today|tomorrow|next|this|in)\b)/i, '').replace(/\b(?:starting|beginning)(?: (?:from|on))?\s+/i, 'on ');
   s = rep.s;
   const repeat = rep.repeat, repeatDays = rep.repeatDays;
 
@@ -281,12 +272,16 @@ function ask(text, now = new Date()) {
   s = dur.s;
 
   // Date and single time via core/dates.js
-  const w = parseWhen(s, now);
+  let w = parseWhen(s, now);
+  if (w && !w.hasDay && (repeatDays || rep.nth || several)) w = parseWhen(s, midnight(now)) || w; // "every Monday at 10", said at half past ten, is still the morning
   const bad = !!(w && w.bad);
-  const title = cleanTitle(w ? w.rest : s);
-  const hasTime = !!range || (!!w && w.hasTime && !bad);
-  const hasDay = (!!w && w.hasDay && !bad) || !!(repeatDays && repeatDays.length);
-  const day = explicitDay || (!hasTime && WHOLE_DAY_WORD.test(title));
+  let title = cleanTitle(w ? w.rest : s);
+  if (several && title && range) title += ` (${p2(range.h1)}:${p2(range.m1)} to ${p2(range.h2)}:${p2(range.m2)})`;
+  else if (several && title && w && w.hasTime && !bad) title += ` (${clock(w.at)})`; // whole days have no time of their own
+  if (repeat) title = cap(title.replace(/^(?:weekly|daily|monthly) (?=\S)/i, '').replace(/(?<=\S) (?:weekly|daily|monthly)$/i, '').replace(/(?<=\S) event$/i, ''));
+  const hasTime = !several && (!!range || (!!w && w.hasTime && !bad));
+  const hasDay = !!several?.start || (!!w && w.hasDay && !bad) || !!(repeatDays && repeatDays.length) || !!rep.nth;
+  const day = !!several || explicitDay || (!hasTime && WHOLE_DAY_WORD.test(title));
 
   let need = null;
   if (!title) need = 'title';
@@ -297,12 +292,14 @@ function ask(text, now = new Date()) {
   if (hasDay && !bad) {
     const h = range ? range.h1 : (w && w.hasTime ? w.at.getHours() : 0);
     const mi = range ? range.m1 : (w && w.hasTime ? w.at.getMinutes() : 0);
-    const base = (w && w.hasDay) ? w.at : nextRepeatDay(repeatDays, now, hasTime && !day, h, mi);
+    let base = several?.start || ((w && w.hasDay) ? w.at : rep.nth ? WHEN.first(rep.nth, now, now, hasTime && !day ? [h, mi] : null) : nextRepeatDay(repeatDays, now, hasTime && !day, h, mi));
+    if (w && w.hasDay && rep.nth) base = WHEN.first(rep.nth, w.at, now, hasTime && !day ? [h, mi] : null) || base;
+    else if (w && w.hasDay && repeatDays && /INTERVAL/.test(repeat)) for (let i = 0; i < 7 && !repeatDays.includes(base.getDay()); i++) base = addDays(base, 1);
     const Y = base.getFullYear(), M = base.getMonth(), D0 = base.getDate();
 
     if (day) {
       start = new Date(Y, M, D0, 0, 0, 0, 0);
-      end = new Date(Y, M, D0 + 1, 0, 0, 0, 0);
+      end = several?.end || new Date(Y, M, D0 + (several?.days || 1), 0, 0, 0, 0);
     } else if (hasTime) {
       if (range) {
         start = new Date(Y, M, D0, range.h1, range.m1, 0, 0);
@@ -317,7 +314,12 @@ function ask(text, now = new Date()) {
     }
   }
 
-  return { title, start, end, day, repeat, need };
+  let rrule = repeat, over = false;
+  if (stop && repeat && start && !need) { // the last real day goes into the rule, so every calendar program stops there
+    const R = Object.fromEntries(repeat.split(';').map(x => x.split('='))), e = { start, end, day, no: [], zone: '', w: [start.getFullYear(), start.getMonth(), start.getDate(), start.getHours(), start.getMinutes()], rule: R }, l = eventTimes(e, start, addDays(start, 8000)), on = new Set(l.map(x => +midnight(x))), z = ENDS.last(stop.end, l[0] || start, d => on.has(+d));
+    if (z) rrule = `${repeat};UNTIL=${fmtDate(z.day)}${day ? '' : 'T235959'}`; else over = true;
+  }
+  return { title, start, end, day, repeat: rrule, need, ...(over ? { over } : {}) };
 }
 
 /** Picks the right .ics file path by basename from a list of full paths. */
@@ -342,31 +344,6 @@ function pick(files, title) {
 
 // --- .ics formatting, backup and verification helpers ---
 
-const escIcs = s => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/;/g, '\\;').replace(/,/g, '\\,');
-const fmtDate = d => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`;
-const fmtLocal = d => `${fmtDate(d)}T${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
-const fmtUtc = d => `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}T${p2(d.getUTCHours())}${p2(d.getUTCMinutes())}${p2(d.getUTCSeconds())}Z`;
-
-/** Folds an iCalendar content line to at most 75 UTF-8 bytes without splitting code points. */
-function fold(line, eol) {
-  if (Buffer.byteLength(line, 'utf8') <= 75) return line;
-  const out = [];
-  let cur = '', bytes = 0;
-  for (const ch of line) {
-    const n = Buffer.byteLength(ch, 'utf8');
-    if (bytes + n > 75 && cur) {
-      out.push(cur);
-      cur = ' ' + ch;
-      bytes = 1 + n;
-    } else {
-      cur += ch;
-      bytes += n;
-    }
-  }
-  if (cur) out.push(cur);
-  return out.join(eol);
-}
-
 /** Fingerprint count map of events parsed by core/calendar.js read(). */
 function counts(list) {
   const m = new Map();
@@ -386,16 +363,6 @@ function readCalendarFile(file) {
   return { raw, eol: raw.includes('\r\n') ? '\r\n' : '\n' };
 }
 
-/** Copies the original file into backupDir with a timestamped unique filename. */
-function makeBackup(file, backupDir, now) {
-  const dir = backupDir || path.join(path.dirname(file), 'backup');
-  fs.mkdirSync(dir, { recursive: true });
-  const name = `${path.basename(file)}.${fmtUtc(now)}-${crypto.randomBytes(3).toString('hex')}.bak`;
-  const dest = path.join(dir, name);
-  fs.copyFileSync(file, dest);
-  return dest;
-}
-
 /** Writes text to a temp file beside target and renames it into place. */
 function atomicWrite(file, content) {
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
@@ -405,18 +372,6 @@ function atomicWrite(file, content) {
   } catch (err) {
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore cleanup error */ }
     throw err;
-  }
-}
-
-/** Restores the exact backup bytes over file via a temp file + rename. */
-function restoreBackup(file, backup) {
-  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.restore.${crypto.randomBytes(4).toString('hex')}.tmp`);
-  try {
-    fs.copyFileSync(backup, tmp);
-    fs.renameSync(tmp, file);
-  } catch {
-    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore */ }
-    fs.copyFileSync(backup, file);
   }
 }
 
@@ -568,10 +523,12 @@ function undo(file, uid, { now = new Date(), backupDir } = {}) {
 
 /** Formats an RRULE string into plain English for confirmation prompts. */
 function sayRepeat(rrule) {
-  if (!rrule) return '';
+  if (!rrule) return ''; const u = String(rrule).match(/;UNTIL=(\d{4})(\d\d)(\d\d)[^;]*/i); if (u) return `${sayRepeat(String(rrule).replace(u[0], ''))}, until ${ENDS.day(new Date(+u[1], u[2] - 1, +u[3]))}`;
   const r = Object.fromEntries(String(rrule).replace(/^RRULE:/i, '').split(';').map(x => x.split('=')));
   const n = Math.max(1, +r.INTERVAL || 1);
   if (r.FREQ === 'YEARLY') return n === 1 ? 'every year' : `every ${n} years`;
+  if (r.FREQ === 'MONTHLY' && /^-?\d[A-Z]{2}$/.test(r.BYDAY || '')) return `every ${{ '-1': 'last', 1: 'first', 2: 'second', 3: 'third', 4: 'fourth' }[r.BYDAY.slice(0, -2)] || ''} ${FULL[CODE.indexOf(r.BYDAY.slice(-2))]} of the month`;
+  if (r.FREQ === 'MONTHLY' && r.BYMONTHDAY === '-1') return 'on the last day of every month';
   if (r.FREQ === 'MONTHLY') return n === 1 ? 'every month' : `every ${n} months`;
   if (r.FREQ === 'DAILY') return n === 1 ? 'every day' : `every ${n} days`;
   if (r.FREQ === 'WEEKLY') {
@@ -599,7 +556,8 @@ function describe(event, now = new Date()) {
   const datePart = longDate(event.start, now);
   let when = datePart;
   if (event.day) {
-    when = `${datePart}, all day`;
+    const last = event.end instanceof Date && !isNaN(event.end) ? addDays(midnight(event.end), -1) : null;
+    when = last && last > event.start ? `${datePart} until ${longDate(last, now)}, all day` : `${datePart}, all day`;
   } else if (event.need !== 'time') {
     const hasCustomEnd = event.end instanceof Date && !isNaN(event.end) && (+event.end - +event.start !== 36e5) && event.end > event.start;
     when = hasCustomEnd

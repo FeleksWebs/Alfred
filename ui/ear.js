@@ -39,10 +39,18 @@ function applySink() {
   return sinkJob;
 }
 alfred.on('sink', v => { if (v === 'list') return sendSinks(); sinkId = typeof v?.id === 'string' ? v.id : ''; applySink(); });
-alfred.on('mouth', async ({ id, samples, rate }) => {
-  const me = ++said; try { clearTimeout(rest); if (!ctx || ctx.state === 'closed') ctx = new AudioContext({ latencyHint: 'interactive' }); await applySink(); if (me !== said) return; if (ctx.state !== 'running') await ctx.resume(); if (me !== said) return; const b = ctx.createBuffer(1, samples.length, rate); b.copyToChannel(new Float32Array(samples), 0); const s = src = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.onended = () => { if (src !== s) return; src = null; alfred.send('ear', { state: 'played', id }); rest = setTimeout(() => { if (!src) { ctx?.close(); ctx = null; } }, 20000); }; s.start(ctx.currentTime + .03); alfred.send('ear', { state: 'plays', id, at: Date.now() + 30 + (ctx.outputLatency || 0) * 1000 }); }
-  catch (e) { alfred.send('ear', { state: 'played', id, why: String(e.message || e) }); }
+// Pieces follow each other without a hole: parts of one sentence touch, whole sentences get a short breath in between.
+let endAt = 0, line = []; // what plays now and what comes next
+alfred.on('mouth', async ({ id, samples, rate, joined }) => {
+  const me = said, item = { id, s: null }; line.push(item); const late = () => me !== said;
+  try {
+    clearTimeout(rest); if (!ctx || ctx.state === 'closed') { ctx = new AudioContext({ latencyHint: 'interactive' }); endAt = 0; } await applySink(); if (late()) return; if (ctx.state !== 'running') await ctx.resume(); if (late()) return;
+    const b = ctx.createBuffer(1, samples.length, rate); b.copyToChannel(new Float32Array(samples), 0); const s = item.s = src = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination);
+    const now = ctx.currentTime, at = Math.max(now + .03, endAt > now ? endAt + (joined ? 0 : .09) : 0); endAt = at + b.duration;
+    s.onended = () => { if (late()) return; line = line.filter(x => x !== item); alfred.send('ear', { state: 'played', id }); rest = setTimeout(() => { if (!line.length) { ctx?.close(); ctx = null; } }, 20000); };
+    s.start(at); setTimeout(() => { if (!late()) alfred.send('ear', { state: 'plays', id, at: Date.now() + (ctx?.outputLatency || 0) * 1000 }); }, Math.max(0, (at - now) * 1000));
+  } catch (e) { line = line.filter(x => x !== item); alfred.send('ear', { state: 'played', id, why: String(e.message || e) }); }
 });
-alfred.on('hush', () => { said++; const s = src; src = null; try { s?.stop(); } catch { /* it had ended */ } });
+alfred.on('hush', () => { said++; const l = line; line = []; src = null; endAt = 0; for (const x of l) try { x.s?.stop(); } catch { /* it had ended */ } });
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { sendSinks(); });
 sendSinks().finally(() => alfred.send('ready'));

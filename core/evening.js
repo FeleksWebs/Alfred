@@ -14,7 +14,7 @@ const dec = (b, cs) => { try { return new TextDecoder(cs || 'utf-8').decode(b); 
 const bin = s => Buffer.from(s, 'latin1');
 const qp = s => bin(s.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_m, h) => String.fromCharCode(parseInt(h, 16))));
 const unent = s => s.replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Math.min(+n, 0x10ffff))).replace(/&#x([0-9a-f]+);/gi, (_m, n) => String.fromCodePoint(Math.min(parseInt(n, 16), 0x10ffff)));
-const stripHtml = h => unent(h.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' '));
+const { strip } = require('./soft'), stripHtml = h => unent(strip(h));
 
 function heads(H) {
   const h = {};

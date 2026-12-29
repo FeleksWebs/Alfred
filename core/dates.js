@@ -20,8 +20,12 @@ function parseWhen(input, now = new Date()) {
   let s = ' ' + digits(input.replace(/[\u2019]/g, "'")) + ' ', day = null, hasDay = false, time = null, assumed = false, bad = false, part = '', sameDay = false;
   const take = (rx, f) => { const m = s.match(rx); if (!m) return false; if (f(m) === false) return false; s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length); return true; };
 
+  // "five in the afternoon", "Friday 5 this evening", "half past six at night": the word at is missing. "take 2 in the morning" is no time, so only after a day, a comma or the start
+  s = s.replace(new RegExp(`(^\\s*|,\\s*|\\b(?:today|tomorrow|${DAYRX}|${MONRX}|\\d(?:st|nd|rd|th)|me|calendar|for|around|about)\\s+)(\\d{1,2})(:\\d\\d)?(?: o'?clock)? (in the (?:early |late )?(?:morning|afternoon|evening)|this (?:morning|afternoon|evening)|at night)\\b`, 'gi'), (m, a, h, mi, p) => +h < 1 || +h > 12 ? m : `${/\b(?:for|around|about)\s+$/i.test(a) ? a.replace(/\w+\s+$/, '') : a}at ${h}${mi || ''} ${p.replace(/ (?:early|late)/, '')}`).replace(/\bat 12(?::00)?(?: o'?clock)? at night\b/i, 'at midnight');
+
   // in 5 minutes, in an hour and a half, in half an hour, in 2 hours 15 minutes, next hour
   let ms = 0;
+  const FAR = 100 * 365 * 864e5; // "in 999999999 hours" must not become a moment that does not exist
   if (take(/\bin (?:half an hour|1\/2 an hour)\b/i, () => { ms = 18e5; }) ||
       take(/\b(?:in (?:the )?)?next half (?:an )?hour\b/i, () => { ms = 18e5; }) ||
       take(/\bin (?:an|1) hour and a half\b/i, () => { ms = 54e5; }) ||
@@ -35,7 +39,7 @@ function parseWhen(input, now = new Date()) {
         const u = x => UNIT[x.toLowerCase().replace(/s$/, '')];
         ms = ((/^an?$/i.test(m[1]) ? 1 : +m[1]) + (m[2] ? .5 : 0)) * u(m[3]) + (m[4] ? +m[4] * u(m[5]) : 0);
       })) {
-    return { at: new Date(now.getTime() + Math.round(ms)), hasTime: true, hasDay: true, assumed: false, past: false, bad: false, exact: true, rest: tidy(s) };
+    return { at: new Date(now.getTime() + Math.min(FAR, Math.round(ms))), hasTime: true, hasDay: true, assumed: false, past: false, bad: false, exact: true, rest: tidy(s) };
   }
   // days
   const today = midnight(now);
@@ -113,7 +117,7 @@ function parseWhen(input, now = new Date()) {
     if (assumed && time[0] < 12 && (!day || same(day, now)) && make(today, [time[0] + 12, time[1]]) > now) at = make(today, [time[0] + 12, time[1]]);
     else if (!day) at = make(addDays(today, 1), time);
   }
-  return { at, hasTime, hasDay, assumed, past: at <= now && !(hasDay && !hasTime && same(at, now)), bad, exact: false, rest: tidy(s) };
+  return { at, hasTime, hasDay, assumed, past: at <= now && !(hasDay && !hasTime && same(at, now)), bad, exact: false, said: time, rest: tidy(s) };
 }
 const tidy = s => s.replace(/\s+/g, ' ').replace(/\s+([,.!?])/g, '$1').trim().replace(/^[,;]\s*|\s*[,;]$/g, '');
 const p2 = n => String(n).padStart(2, '0');

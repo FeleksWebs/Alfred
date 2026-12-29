@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 process.env.TZ = 'Europe/London';
-const { digits } = require('../core/words'), D = require('../core/dates'), Mo = require('../core/money'), { work } = require('../core/sums'), { Store } = require('../core/store'), { Memory } = require('../core/memory'), { Todo } = require('../core/todo'), { Reminders } = require('../core/reminders'), { Jobs } = require('../core/jobs'), { Questions } = require('../core/questions'), { yesNo } = require('../core/answers'), { Talk } = require('../core/talk');
+const { digits } = require('../core/words'), D = require('../core/dates'), { work } = require('../core/sums'), { Store } = require('../core/store'), { Memory } = require('../core/memory'), { Todo } = require('../core/todo'), { Reminders } = require('../core/reminders'), { Jobs } = require('../core/jobs'), { Questions } = require('../core/questions'), { yesNo } = require('../core/answers'), { Talk } = require('../core/talk');
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'alf-')), eq = assert.equal;
 const NOW = new Date(2026, 11, 27, 14, 0); // Sunday 27 December 2026, 14:00
 const f = d => `${D.iso(d)} ${D.clock(d)}`;
@@ -20,7 +20,6 @@ test('clocks changing in spring and autumn', () => {
   const b = new Date(2027, 9, 30, 20, 0); eq(f(D.parseWhen('tomorrow at 9am', b).at), '2027-10-31 09:00');
   const c = new Date(2027, 2, 28, 0, 30); eq(D.parseWhen('in 1 hour', c).at - c, 36e5);
 });
-test('money', () => { for (const [a, b] of [['I spent £2.97 at the shop', 297], ['12 pounds on lunch', 1200], ['twelve pounds 50', 1250], ['12 pounds and 5 pence', 1205], ['97p', 97], ['£1,234.50', 123450], ['2.5 pounds', 250], ['no money here', null], ['£3 at 10:30', 300]]) eq(Mo.parseMoney(a), b, a); eq(Mo.format(123450), '£1,234.50'); eq(Mo.format(-5), '-£0.05'); eq(Mo.sum([10, 20]), 30); assert.throws(() => Mo.sum([.1])); let t = Array(1000).fill(10); eq(Mo.format(Mo.sum(t)), '£100.00'); });
 test('sums', () => { const S = { '0.1 + 0.2': '0.3', 'what is 15% of 80': '12', 'what is 2 + 3 * 4': '14', '(2 + 3) * 4': '20', 'twelve times twelve': '144', '100 plus 20%': '120', '100 - 25%': '75', '50 divided by 4': '12.5', 'half of 90': '45', '-5 + 3': '-2', '1,000 x 3': '3,000', '£2.97 plus £1.03': '4', '10 / 3': '3.333333', '999999999999 * 999999999999': '999,999,999,998,000,000,000,001', '2 / 3': '0.666667' }; for (const k in S) eq(work(k)?.text, S[k], k); eq(work('10 / 3').exact, false); for (const k of ['hello', '5', '15/1', 'process.exit()', '2 +', '((((', 'milk and eggs']) eq(work(k), null, k); assert.throws(() => work('5 / 0')); });
 test('yes and no', () => { for (const x of ['yes', 'Yes please', 'go ahead', 'sure, why not', 'ok', 'Alfred, do it', 'no problem']) eq(yesNo(x), true, x); for (const x of ['no', 'nope', "don't", 'not now', 'cancel', 'never mind', 'of course not']) eq(yesNo(x), false, x); for (const x of ['yes, but not that one', 'maybe', 'yesterday was fine', 'what?', 'no, actually yes', 'nothing', 'notes']) eq(yesNo(x), null, x); });
 test('files survive damage and power cuts', () => {

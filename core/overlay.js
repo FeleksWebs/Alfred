@@ -18,6 +18,14 @@ class Overlay {
     this.mode = 'back'; // 'back' | 'front' | 'fade'
     this.settleT = null;
     this.fadeT = null;
+    this.stay = false; // he was asked to stand in front: he stays until he is told to go
+  }
+
+  /** In front of everything, and he stays there: no fading after an answer. */
+  remain() {
+    if (this.isBusy()) return false;
+    this.stay = true;
+    return this.rise();
   }
 
   get onTop() { return this.mode !== 'back'; }
@@ -56,7 +64,7 @@ class Overlay {
   settle(delayMs = this.settleMs) {
     if (this.mode !== 'front') return false;
     this.clearTimers();
-    if (this.isActive()) return false;
+    if (this.stay || this.isActive()) return false;
     this.settleT = this.setTimer(() => {
       this.settleT = null;
       if (this.mode !== 'front' || this.isActive()) return;
@@ -69,6 +77,7 @@ class Overlay {
   startFade() {
     if (this.mode !== 'front') return false;
     this.clearTimers();
+    this.stay = false;
     this.mode = 'fade';
     this.onFade();
     this.fadeT = this.setTimer(() => {
@@ -90,6 +99,7 @@ class Overlay {
   /** Immediately returns behind windows (used for screen moves and full-screen games). */
   drop() {
     this.clearTimers();
+    this.stay = false;
     if (this.mode === 'back') return false;
     this.mode = 'back';
     this.onBack();

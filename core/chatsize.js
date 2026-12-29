@@ -3,12 +3,6 @@
 const DEF = { w: 400, h: 440 };
 const MIN = { w: 320, h: 260 };
 const MAX = { w: 720, h: 820 };
-const PRESETS = {
-  compact: { w: 340, h: 320 },
-  medium: { w: 420, h: 450 },
-  wide: { w: 560, h: 540 },
-};
-
 const num = (v, fallback) => (Number.isFinite(+v) ? Math.round(+v) : fallback);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -71,4 +65,4 @@ function chatBounds({ a, x, y, w, h }) {
   };
 }
 
-module.exports = { DEF, MIN, MAX, PRESETS, limits, clampSize, cornerFor, dragDelta, chatBounds };
+module.exports = { DEF, MIN, MAX, limits, clampSize, cornerFor, dragDelta, chatBounds };

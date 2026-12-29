@@ -16,28 +16,45 @@ const strengths = list => { const s = new Float32Array(N), stars = []; for (cons
 const bright = v => v ? .8 + .2 * v : .62, big = v => v ? 1.12 + .4 * v : 1;
 // Drawing hundreds of dots one by one is slow. Dots that look the same are drawn together.
 class Batch {
-  constructor(g) { this.g = g; this.m = new Map(); this.edge = new Path2D(); }
-  add(x, y, r, al, c, mix) { if (al < .01) return; const a = Math.round(Math.min(1, al) * 20), k = Math.round(Math.min(1, mix) * 10), id = a * 11 + k; let p = this.m.get(id); if (!p) this.m.set(id, p = { a: a / 20, c: `rgb(${c.map(v => Math.round(255 + (v - 255) * k / 10))})`, p: new Path2D() }); p.p.moveTo(x + r, y); p.p.arc(x, y, r, 0, TAU); this.edge.moveTo(x + r + .9, y); this.edge.arc(x, y, r + .9, 0, TAU); }
-  draw(al = 1) { const g = this.g; g.globalAlpha = .6 * al; g.fillStyle = '#0b0c10'; g.fill(this.edge); for (const { a, c, p } of this.m.values()) { g.globalAlpha = a * al; g.fillStyle = c; g.fill(p); } g.globalAlpha = 1; }
+  constructor(g) { this.g = g; this.m = new Map(); }
+  add(x, y, r, al, c, mix) { if (al < .01) return; const a = Math.round(Math.min(1, al) * 20), k = Math.round(Math.min(1, mix) * 10), id = a * 11 + k; let p = this.m.get(id); if (!p) this.m.set(id, p = { a: a / 20, c: `rgb(${c.map(v => Math.round(255 + (v - 255) * k / 10))})`, p: new Path2D(), e: new Path2D() }); p.p.moveTo(x + r, y); p.p.arc(x, y, r, 0, TAU); p.e.moveTo(x + r + .9, y); p.e.arc(x, y, r + .9, 0, TAU); }
+  draw(al = 1) { const g = this.g; g.fillStyle = '#0b0c10'; for (const { a, e } of this.m.values()) { g.globalAlpha = .6 * al * Math.min(1, a / .55); g.fill(e); } for (const { a, c, p } of this.m.values()) { g.globalAlpha = a * al; g.fillStyle = c; g.fill(p); } g.globalAlpha = 1; }
 }
 // The travelling light: speeds up, 2 turns, slows past the top and fades in the lower half. About 4 seconds.
 const V0 = .1, V1 = 1.05, ramp = (x, T) => T * (V0 * x + (V1 - V0) * (x ** 3 - x ** 4 / 2)), RT = 1 / (V0 + V1), PT = 1 / V1;
 class Light {
-  constructor() { this.level = 0; this.mode = 0; this.head = -PI / 2; this.tail = .8; this.col = COL.yellow; }
-  start(col, mode) { this.col = COL[col]; this.mode = mode; this.t = 0; const e = this.ex = mode === 2 ? .37 : .3 + .3 * Math.random(); this.rd = (1 + 2 * e) / (V0 + V1); this.cy = RT + PT + this.rd; }
+  constructor() { this.level = 0; this.mode = 0; this.head = -PI / 2; this.tail = .8; this.col = COL.yellow; this.base = -PI / 2; this.vel = 0; this.gone = 99; this.old = null; }
+  /** A light that comes soon after another one follows it: it starts right behind its tail, on the same way round, while the first one runs on and fades. After a quiet time it starts at the top. */
+  start(col, mode) {
+    const c = COL[col]; if (this.mode === 2 && mode === 2 && c === this.col) return; if (this.level > .05) { if (c !== this.col) { this.old = { col: this.col, head: this.head, tail: this.tail, level: this.level, vel: Math.max(this.vel, V1 * TAU * .7) }; this.base = this.head - this.tail * .8; this.level = 0; } else this.base = this.head; } else this.base = this.gone < 6 ? this.head : -PI / 2;
+    this.gone = 0; this.col = c; this.mode = mode; this.t = 0; const e = this.ex = mode === 2 ? .37 : .3 + .3 * Math.random(); this.rd = (1 + 2 * e) / (V0 + V1); this.cy = RT + PT + this.rd; }
   stop() { this.mode = 0; }
-  get busy() { return this.mode > 0 || this.level > .01; }
+  get busy() { return this.mode > 0 || this.level > .01 || !!this.old; }
   step(dt, still) {
-    let on = false;
+    let on = false; const was = this.head; if (this.old) { const o = this.old; if (!still) o.head += o.vel * dt; o.level *= Math.exp(-dt * 1.15); if (o.level < .02) this.old = null; }
     if (this.mode) {
       this.t += dt; const n = this.mode === 2 ? Math.floor(this.t / this.cy) : 0, t = this.t - n * this.cy; let v, w;
       if (t < RT) { v = ramp(t / RT, RT); w = sm(t / RT); } else if (t < RT + PT) { v = .5 + (t - RT) * V1; w = 1; } else if (t < this.cy) { v = 2 + this.ex - ramp((this.cy - t) / this.rd, this.rd); w = sm((this.cy - t) / this.rd); } else { v = 2 + this.ex + (t - this.cy) * V0; w = 0; }
       on = this.mode === 2 || t < this.cy - this.rd * .4;
-      if (still) { this.head = PI * .8; this.tail = 2.3; on = this.mode === 2 || t < 4; } else { this.head = (v + n * (2 + this.ex)) * TAU - PI / 2; this.tail = .8 + 2.6 * w; }
-      if (this.mode === 1 && t > this.cy + 3) this.mode = 0;
-    }
-    this.level += ((on ? 1 : 0) - this.level) * (1 - Math.exp(-dt * (on ? 5.6 : 1.5))); if (!on && this.level < .005) this.level = 0;
+      if (still) { this.head = PI * .8; this.tail = 2.3; on = this.mode === 2 || t < 4; } else { this.head = (v + n * (2 + this.ex)) * TAU + this.base; this.tail = .8 + 2.6 * w; }
+      if (this.mode === 1 && t > this.cy + 3) this.mode = 0; if (dt > 0 && !still) this.vel = Math.max(0, (this.head - was) / dt);
+    } else { this.gone += dt; if (this.level > .01 && !still) { this.vel += (V1 * TAU * .6 - this.vel) * Math.min(1, dt * 2); this.head += this.vel * dt; } }
+    this.level += ((on ? 1 : 0) - this.level) * (1 - Math.exp(-dt * (on ? 5.6 : 1.05))); if (!on && this.level < .005) this.level = 0;
   }
-  at(a) { const t = ((this.head - a) % TAU + TAU) % TAU; return Math.max(0, 1 - t / this.tail) * this.level; }
-  glow(g, x0, y0, R, al, squash = 1) { if (this.level < .01) return; const c = this.col.join(); for (let j = 0; j < 14; j++) { const k = 1 - j / 14, a = this.head - j * this.tail / 14, x = x0 + R * 1.33 * Math.cos(a), y = y0 + R * 1.33 * squash * Math.sin(a), r = R * (.42 + .3 * k), q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(${c},.34)`); q.addColorStop(.45, `rgba(${c},.14)`); q.addColorStop(1, `rgba(${c},0)`); g.globalAlpha = this.level * k * al; g.fillStyle = q; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); } g.globalAlpha = 1; }
+  of(o, a) { const t = ((o.head - a) % TAU + TAU) % TAU; return Math.max(0, 1 - t / o.tail) * o.level; }
+  at(a) { const k = this.of(this, a); return this.old ? Math.max(k, this.of(this.old, a)) : k; }
+  /** The colour at this place: the one of the light that is stronger there */
+  colAt(a) { return this.old && this.of(this.old, a) > this.of(this, a) ? this.old.col : this.col; }
+  glow(g, x0, y0, R, al, squash = 1) { if (this.old) this.shine(g, x0, y0, R, al, squash, this.old); this.shine(g, x0, y0, R, al, squash, this); }
+  shine(g, x0, y0, R, al, squash, o) { if (o.level < .01) return; const c = o.col.join(); for (let j = 0; j < 14; j++) { const k = 1 - j / 14, a = o.head - j * o.tail / 14, x = x0 + R * 1.33 * Math.cos(a), y = y0 + R * 1.33 * squash * Math.sin(a), r = R * (.42 + .3 * k), q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(${c},.34)`); q.addColorStop(.45, `rgba(${c},.14)`); q.addColorStop(1, `rgba(${c},0)`); g.globalAlpha = o.level * k * al; g.fillStyle = q; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); } g.globalAlpha = 1; }
 }
+// How he appears: a whirlpool. All dots fly out of one spot in the middle, circle together and slowly settle in the ring. The last dot stays in the middle and slowly grows into the centre.
+const ease = x => 1 - (1 - Math.max(0, Math.min(1, x))) ** 3;
+const Birth = {
+  /** A dot at the moment p (0 to 1). h is its own chance number. null while it has not come out, else its radius factor, turn, size and extra light */
+  dot(h, p) { const from = h * .3; if (p <= from) return null; const k = ease((p - from) / .36), hot = 1 - sm((k - .45) / .55); return { r: ease(k * 1.15), a: -(1 - k) * TAU * 1.35, z: 1 + .75 * hot, hot }; },
+  /** 0: still a dot, 1: the whole centre */
+  centre: p => sm((p - .66) / .34), clock: p => sm((sm((p - .66) / .34) - .72) / .28),
+  /** The spot in the middle: it comes at once and trembles while dots leave it */
+  spot: p => sm(p / .05) * (1 + (p < .6 ? .25 * Math.sin(p * 40) : 0))
+};

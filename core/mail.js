@@ -1,13 +1,13 @@
 'use strict';
 // Reads the emails that Thunderbird keeps on this PC. It only reads. There is no code here that sends, deletes or changes anything.
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), { strip } = require('./soft');
 const dec = (b, cs) => { try { return new TextDecoder(cs || 'utf-8').decode(b); } catch { return new TextDecoder('utf-8').decode(b); } }, bin = s => Buffer.from(s, 'latin1');
 const qp = s => bin(s.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_m, h) => String.fromCharCode(parseInt(h, 16))));
 const word = s => String(s || '').replace(/\?=\s+=\?/g, '?==?').replace(/=\?([^?]+)\?([BQ])\?([^?]*)\?=/gi, (_m, cs, e, t) => dec(/b/i.test(e) ? Buffer.from(t, 'base64') : qp(t.replace(/_/g, ' ')), cs.split('*')[0])).replace(/\s+/g, ' ').trim();
 function heads(s) { const h = {}; for (const l of s.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/)) { const i = l.indexOf(':'); if (i > 0) { const k = l.slice(0, i).toLowerCase(); h[k] ??= l.slice(i + 1).trim(); } } return h; }
 const utf = s => { const b = bin(s); try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return s; } };
 const cut = s => { const m = /\r?\n\r?\n/.exec(s); return m ? [s.slice(0, m.index), s.slice(m.index + m[0].length)] : [s, '']; };
-const plain = h => h.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&pound;/gi, '\u00a3').replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Math.min(+n, 0x10ffff)));
+const plain = h => strip(h).replace(/&nbsp;|&#160;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&pound;/gi, '\u00a3').replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Math.min(+n, 0x10ffff)));
 function body(raw, deep = 0) {
   const [H, B] = cut(raw), h = heads(H), ct = h['content-type'] || 'text/plain', bd = /boundary="?([^";]+)"?/i.exec(ct);
   if (/^multipart\//i.test(ct) && bd && deep < 6) { const p = B.split('--' + bd[1]).slice(1).filter(x => !x.startsWith('--')).map(x => body(x.replace(/^\r?\n/, ''), deep + 1)).filter(Boolean); return p.find(x => x.kind === 'plain' && x.text.trim()) || p.find(x => x.text.trim()) || null; }

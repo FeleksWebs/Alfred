@@ -15,18 +15,28 @@ The local AI needs [Ollama](https://ollama.com) and one model. Alfred starts it 
 Things to write in the chat:
 
 - Remind me to call the dentist tomorrow at ten
+- Remind me every second Friday at 9 to put the bins out (also: every 3 weeks, on the 5th of every month, every year on 3 May)
+- Remind me every Tuesday at 19:00 for 6 weeks to stretch (also: until March, 5 times in total); move the bins reminder to Friday, or only this week
 - Set a timer for ten minutes
 - Add buy rice to my to-do list
 - What's on the to-do list?
 - I have finished the rice
 - Remember that I like short answers
 - What is 15% of 80?
-- I have an idea: a shopping list
+- I have an idea: a recipe book
 - Show my ideas
 - Undo
 - Open YouTube, or: search YouTube for rain sounds
 - What do I have on Friday?
+- Organize my emails
+- Add milk and eggs to the shopping list
+- Put the garden show in my calendar from Friday to Sunday
 - Pause the music
+- Summarise my latest download (PDF, Word, Excel, PowerPoint, text; read here, by the local AI)
+- Five minutes of Korean
+- Try another way to disappear; I like this one; appear differently
+- Show me another pop-up (the small window for calendar and emails)
+- What have you noticed about me? Stop noticing my music
 - That's all
 
 ## Good to know
@@ -34,6 +44,9 @@ Things to write in the chat:
 - Clicks go through the ring. He always sits behind your programs, on the desktop. When he needs you, the round button changes colour.
 - He hides during full-screen games and videos. Reminders wait and the small icon turns yellow.
 - Everything he knows is locked with your Windows login and stays in `%APPDATA%\Alfred Desk Buddy`. Nothing is sent anywhere.
+- His manner follows yours: short and calm when you are cross, dry only when you joke, one small surprise a week. Say "no more remarks" or "be yourself again".
+- He learns how you are, only when you switch it on: your mood (a word, a day and a time), how you like answers, and what you say about yourself. Ask: what did you learn this week? How was my mood this week?
+- He can notice habits (programs, music, times), only when you switch it on. He counts on this PC, never looks inside a program, and asks before he remembers anything.
 - He refuses to remember passwords, PINs and card numbers.
 
 ## For developers
@@ -50,7 +63,7 @@ npm run build    # makes the Windows installer
 |---|---|
 | `core/` | Dates, money, sums, memory, to-do, reminders, jobs. Plain code with tests, no AI |
 | `ui/` | The dots, the chat and the memory page |
-| `win/` | Two questions to Windows: is a full-screen program running, and is the right Ctrl key down |
+| `win/` | A few questions to Windows: is a full-screen program running, is the right Ctrl key down, which programs are open |
 | `main.js` | Puts it all together |
 
 ## Licences
