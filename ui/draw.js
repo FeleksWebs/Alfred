@@ -14,11 +14,47 @@ const place = (d, R, ph, amp = 1) => { const r = R * (1.1 + d.k * .09 + .24 * (d
 // memories: empty dots are half bright; a memory is larger and grows to bright white the more it is used
 const strengths = list => { const s = new Float32Array(N), stars = []; for (const [dot, v] of list) if (dot < N) s[dot] = v; else stars.push([dot, v]); return { s, stars }; };
 const bright = v => v ? .8 + .2 * v : .62, big = v => v ? 1.12 + .4 * v : 1;
-// Drawing hundreds of dots one by one is slow. Dots that look the same are drawn together.
+// Drawing hundreds of dots one by one is slow. Dots that look the same are drawn together without allocating per-frame Path2D objects.
 class Batch {
   constructor(g) { this.g = g; this.m = new Map(); }
-  add(x, y, r, al, c, mix) { if (al < .01) return; const a = Math.round(Math.min(1, al) * 20), k = Math.round(Math.min(1, mix) * 10), id = a * 11 + k; let p = this.m.get(id); if (!p) this.m.set(id, p = { a: a / 20, c: `rgb(${c.map(v => Math.round(255 + (v - 255) * k / 10))})`, p: new Path2D(), e: new Path2D() }); p.p.moveTo(x + r, y); p.p.arc(x, y, r, 0, TAU); p.e.moveTo(x + r + .9, y); p.e.arc(x, y, r + .9, 0, TAU); }
-  draw(al = 1) { const g = this.g; g.fillStyle = '#0b0c10'; for (const { a, e } of this.m.values()) { g.globalAlpha = .6 * al * Math.min(1, a / .55); g.fill(e); } for (const { a, c, p } of this.m.values()) { g.globalAlpha = a * al; g.fillStyle = c; g.fill(p); } g.globalAlpha = 1; }
+  add(x, y, r, al, c, mix) {
+    if (al < .01) return;
+    const a = Math.round(Math.min(1, al) * 20), k = Math.round(Math.min(1, mix) * 10), id = a * 11 + k;
+    let p = this.m.get(id);
+    if (!p) this.m.set(id, p = { a: a / 20, c: `rgb(${c.map(v => Math.round(255 + (v - 255) * k / 10))})`, d: [] });
+    p.d.push(x, y, r);
+  }
+  draw(al = 1) {
+    const g = this.g;
+    g.fillStyle = '#0b0c10';
+    for (const { a, d } of this.m.values()) {
+      g.globalAlpha = .6 * al * Math.min(1, a / .55);
+      g.beginPath();
+      for (let i = 0; i < d.length; i += 3) { const x = d[i], y = d[i + 1], r = d[i + 2] + .9; g.moveTo(x + r, y); g.arc(x, y, r, 0, TAU); }
+      g.fill();
+    }
+    for (const { a, c, d } of this.m.values()) {
+      g.globalAlpha = a * al;
+      g.fillStyle = c;
+      g.beginPath();
+      for (let i = 0; i < d.length; i += 3) { const x = d[i], y = d[i + 1], r = d[i + 2]; g.moveTo(x + r, y); g.arc(x, y, r, 0, TAU); }
+      g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+}
+const GLOWS = new Map();
+function glowSprite(c) {
+  let sp = GLOWS.get(c);
+  if (sp !== undefined) return sp;
+  if (typeof document === 'undefined') return null;
+  sp = document.createElement('canvas'); sp.width = sp.height = 64;
+  const ctx = sp.getContext('2d'), q = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  q.addColorStop(0, `rgba(${c},.34)`); q.addColorStop(.45, `rgba(${c},.14)`); q.addColorStop(1, `rgba(${c},0)`);
+  ctx.fillStyle = q; ctx.fillRect(0, 0, 64, 64);
+  if (GLOWS.size > 16) GLOWS.clear();
+  GLOWS.set(c, sp);
+  return sp;
 }
 // The travelling light: speeds up, 2 turns, slows past the top and fades in the lower half. About 4 seconds.
 const V0 = .1, V1 = 1.05, ramp = (x, T) => T * (V0 * x + (V1 - V0) * (x ** 3 - x ** 4 / 2)), RT = 1 / (V0 + V1), PT = 1 / V1;
@@ -46,7 +82,17 @@ class Light {
   /** The colour at this place: the one of the light that is stronger there */
   colAt(a) { return this.old && this.of(this.old, a) > this.of(this, a) ? this.old.col : this.col; }
   glow(g, x0, y0, R, al, squash = 1) { if (this.old) this.shine(g, x0, y0, R, al, squash, this.old); this.shine(g, x0, y0, R, al, squash, this); }
-  shine(g, x0, y0, R, al, squash, o) { if (o.level < .01) return; const c = o.col.join(); for (let j = 0; j < 14; j++) { const k = 1 - j / 14, a = o.head - j * o.tail / 14, x = x0 + R * 1.33 * Math.cos(a), y = y0 + R * 1.33 * squash * Math.sin(a), r = R * (.42 + .3 * k), q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(${c},.34)`); q.addColorStop(.45, `rgba(${c},.14)`); q.addColorStop(1, `rgba(${c},0)`); g.globalAlpha = o.level * k * al; g.fillStyle = q; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); } g.globalAlpha = 1; }
+  shine(g, x0, y0, R, al, squash, o) {
+    if (o.level < .01) return;
+    const c = o.col.join(), sp = glowSprite(c);
+    for (let j = 0; j < 14; j++) {
+      const k = 1 - j / 14, a = o.head - j * o.tail / 14, x = x0 + R * 1.33 * Math.cos(a), y = y0 + R * 1.33 * squash * Math.sin(a), r = R * (.42 + .3 * k);
+      g.globalAlpha = o.level * k * al;
+      if (sp) { g.drawImage(sp, x - r, y - r, r * 2, r * 2); continue; }
+      const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(${c},.34)`); q.addColorStop(.45, `rgba(${c},.14)`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+    }
+    g.globalAlpha = 1;
+  }
 }
 // How he appears: a whirlpool. All dots fly out of one spot in the middle, circle together and slowly settle in the ring. The last dot stays in the middle and slowly grows into the centre.
 const ease = x => 1 - (1 - Math.max(0, Math.min(1, x))) ** 3;

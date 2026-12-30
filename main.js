@@ -789,7 +789,7 @@ function announceWarn(msg) {
 function orders() { if (Date.now() - orderT < 5000 || !wishes || set.orders === false || !isDev()) return; orderT = Date.now(); const f = path.join(path.dirname(wishes.file), 'alfred-do.txt'), fs = require('fs'); try { if (!fs.existsSync(f)) return; const raw = fs.readFileSync(f, 'utf8'); fs.unlinkSync(f); const p = require('./core/warnorder').parseOrder(raw, ORDERS); fs.appendFileSync(path.join(path.dirname(f), 'alfred-did.txt'), `${new Date().toLocaleString('en-GB')} ${p.kind === 'order' ? 'started: ' + p.name : p.kind === 'warn' ? 'started: warn' : 'refused an unknown word'}\n`); if (p.kind === 'order') ORDERS[p.name](); else if (p.kind === 'warn') announceWarn(p.text); } catch (e) { logErr('order: ' + e.message); } }
 let warmT = 0, loading = false; const warmUp = () => { if (set.model === 'off' || busy || Date.now() - warmT < 6e4) return; warmT = Date.now(); const t0 = Date.now(), cold = !brain.awake; loading = cold; push(); brain.warm(set.model, sir()).then(ok => { loading = false; push(); if (cold && ok) noteVoice(`AI loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`); menu(); showSettings(); }); };
 // Everything he needs for a quick answer is loaded before he is asked: a moment after the start, and after a game.
-let getT = 0; const getReady = (ms = 6000) => { clearTimeout(getT); getT = setTimeout(() => { if (busy || process.env.ALFRED_TEST) return; shareCard(); warmUp(); if (set.talk !== false) { if (!humanOn()) ear.ready().catch(() => {}); makeEar(); } if (set.aloud !== 'never') { if (!humanOn()) mouth.ready(); makeEar(); } }, ms); };
+let getT = 0; const getReady = (ms = 6000) => { clearTimeout(getT); getT = setTimeout(() => { if (busy || process.env.ALFRED_TEST) return; shareCard(); warmUp(); if (set.talk !== false) { if (!humanActive()) ear.ready().catch(() => {}); makeEar(); } if (set.aloud !== 'never') { if (!humanActive()) mouth.ready(); makeEar(); } }, ms); };
 // ---------- opening programs, websites and folders ----------
 // Only what is in the Start menu, on his list of websites, or what the user has shown him. Never a command or a file from elsewhere.
 let calendar = null, apps = []; const cp = require('child_process');
@@ -1109,9 +1109,9 @@ async function earSays(m) {
   if (m.state !== 'sound') return; if (!m.wav) { earEnd(true); return m.seconds > .8 ? earSorry('I did not hear you, {sir}.') : undefined; }
   let t = ''; const t0 = Date.now(); push({ label: 'One moment' });
   try { t = await ear.text(m.wav, m.voice, hearHint()); } catch (e) { earEnd(true); logErr('hearing: ' + e.message); return earSorry(e.message === 'no ears' ? 'I have no speech recogniser on this PC yet, {sir}.' : 'I heard you, {sir}, but could not turn it into words. Please try again.'); }
-  if (busy) return earEnd(true); noteHear(m.seconds, Date.now() - t0); earEnd(); if (humanOn()) ear.free(); if (!t) { overlay.settle(800); return earSorry('I did not hear you, {sir}.'); } const isRep = reporting && chatOpen; t = t.slice(0, isRep ? 4000 : 500);
+  if (busy) return earEnd(true); noteHear(m.seconds, Date.now() - t0); earEnd(); if (humanActive()) ear.free(); if (!t) { overlay.settle(800); return earSorry('I did not hear you, {sir}.'); } const isRep = reporting && chatOpen; t = t.slice(0, isRep ? 4000 : 500);
   if (isRep) { overlay.settle(800); chat.webContents.send('dictate', t); return; }
-  await spoken(); chat?.webContents.send('mine', t); byVoice = true; await said(t); if (humanOn() && !mouth.on && !mouth.busy && !mouth.queue.length) mouth.rest(); leaveSoon();
+  await spoken(); chat?.webContents.send('mine', t); byVoice = true; await said(t); if (humanActive() && !mouth.on && !mouth.busy && !mouth.queue.length) mouth.rest(); leaveSoon();
 }
 // ---------- his voice ----------
 let mouth = null, byVoice = false; const voiceDir = () => [path.join(path.dirname(app.getPath('exe')), 'voice'), process.env.ALFRED_VOICE].find(d => d && require('fs').existsSync(path.join(d, 'model', 'voice.bin')));
@@ -1129,11 +1129,12 @@ async function voiceRoom() {
   let ai = 0; if (set.model !== 'off') try { ai = 5200 - (await brain.onCard() || 0); } catch { ai = 0; } return free - ai - (ear?.child ? 0 : 1100); // 5200: the AI when it shares the card with the voice
 }
 let voiceMaxFit = 'big';
+const humanActive = () => humanOn() && voiceMaxFit !== 'none';
 function makeVoice() {
-  if (!humanOn() || busy || voiceMaxFit === 'none') return oldVoice();
-  return new HUMAN.Human({ dir: humanDir(), backup: oldVoice, log: t => noteVoice(t), gone: () => {}, room: voiceRoom, maxFit: voiceMaxFit, onStepDown: next => { voiceMaxFit = next; noteVoice(`auto voice step-down to: ${next}`); } });
+  if (!humanActive() || busy) return oldVoice();
+  return new HUMAN.Human({ dir: humanDir(), backup: oldVoice, log: t => noteVoice(t), gone: () => {}, room: voiceRoom, maxFit: voiceMaxFit, onStepDown: next => { voiceMaxFit = next; noteVoice(`auto voice step-down to: ${next}`); shareCard(); } });
 }
-function shareCard() { const on = humanOn(); if (!!brain.share !== on) { brain.share = on; warmT = 0; } }
+function shareCard() { const on = humanActive(); if (!!brain.share !== on) { brain.share = on; warmT = 0; } }
 function useHuman(on) {
   if (on && !humanDir()) return S('The new voice is not on this PC, {sir}.');
   if (on) voiceMaxFit = 'big';

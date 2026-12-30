@@ -2,6 +2,7 @@
 const $ = i => document.getElementById(i), cv = $('c'), g = cv.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)');
 let S = { show: false, fade: null, R: 96, dots: [], jobs: [], dim: false, label: '', quiet: false, green: false, shape: null, hear: false, look: {} }, M = strengths([]);
 let W = 0, H = 0, ph = 0, last = 0, vis = 0, op = .95, gv = 0, mo = 0, hv = 0, pr = 0, rip = 1, form = 1, born = 1, bornFor = 2, hidAt = -1e9, flash = new Map(), shapeWas = 'mail', timer = 0, raf = 0, asleep = true, sayTok = 0, frames = 0, fadedSent = false;
+const shadeCache = { k: '', g: null }, pressCache = { k: '', g: null };
 const L = new Light();
 // His voice: how loud he is, 30 times a second, from the moment the sound starts
 let sv = 0, V = null, lv = 0, tv = 0; alfred.on('voice', v => { V = v; wake(); }); const loud = () => { if (!V) return 0; const i = (Date.now() - V.at) / 1000 * 30; if (i > V.env.length + 25) { V = null; return 0; } return i < 0 ? 0 : V.env[Math.floor(i)] || 0; };
@@ -10,7 +11,7 @@ let sv = 0, V = null, lv = 0, tv = 0; alfred.on('voice', v => { V = v; wake(); }
 let going = -1, goFor = 1, goAs = null, trial = 0; let inAs = IN.whirl; const inNow = () => inAs, one = k => { const v = S.look[k], l = S.look.pool?.[k] || []; return v === 'mix' && l.length ? l[Math.floor(Math.random() * l.length)] : v; };
 const leave = (how, again = 0) => { const o = OUT[how] || OUT.fade; if (!o || still.matches || S.shape || vis < .3) return false; going = Math.max(0, going); goAs = o; goFor = 1.7 * o.t; trial = again; born = 1; return true; };
 const birth = s => { if (still.matches || S.shape) return false; going = -1; trial = 0; born = 0; inAs = IN[one('in')] || IN.whirl; bornFor = s * inNow().t; vis = 1; op = 1; form = 1; return true; };
-const fit = () => { const d = devicePixelRatio || 1; W = Math.min(600, innerWidth); H = innerHeight; cv.style.left = Math.round((innerWidth - W) / 2) + 'px'; dayKey = ''; cv.width = Math.round(W * d); cv.height = Math.round(H * d); cv.style.width = W + 'px'; cv.style.height = H + 'px'; g.setTransform(d, 0, 0, d, 0, 0); wake(); };
+const fit = () => { const d = devicePixelRatio || 1; W = Math.min(600, innerWidth); H = innerHeight; cv.style.left = Math.round((innerWidth - W) / 2) + 'px'; dayKey = ''; shadeCache.k = ''; pressCache.k = ''; cv.width = Math.round(W * d); cv.height = Math.round(H * d); cv.style.width = W + 'px'; cv.style.height = H + 'px'; g.setTransform(d, 0, 0, d, 0, 0); wake(); };
 // Today: a curve that follows his ring, with the past, the next thing and the one after it. The to-do boxes stand apart, under the curve.
 let dayKey = '', open = false, spotKey = '';
 function drawDay() {
@@ -61,10 +62,25 @@ function frame(ms) {
   let st = null, p9 = 1, mid = false, rest = null; if (born < 1) { st = inNow(); p9 = born; mid = true; } else if (going >= 0) { if (goAs.rev) { st = IN[goAs.rev]; p9 = 1 - going; mid = true; } else { st = goAs; p9 = going; rest = (goAs.left || left)(going); } } const gone = trial && going >= 1;
   if (S.shape) shapeWas = S.shape;
   const R = S.R * (1 - .075 * pr), x0 = W / 2, y0 = midY(), br = (S.dim ? .95 : 1) * op, A = vis, f = sm(form); g.clearRect(0, 0, W, H);
+  if (flash.size) for (const [k, ft] of flash) if (ph - ft > 3) flash.delete(k);
   if (vis > 0 && !gone) {
-    // a soft dark shade behind him, so he can be read on a light wallpaper too
-    const sh0 = g.createRadialGradient(x0, y0, R * .9, x0, y0, R * 1.72); sh0.addColorStop(0, `rgba(14,15,19,${.62 + .32 * sv})`); sh0.addColorStop(.6 + .12 * sv, `rgba(14,15,19,${.46 + .44 * sv})`); sh0.addColorStop(1, 'rgba(14,15,19,0)'); g.globalAlpha = A * f * (mid ? sm(p9 * 1.6) : rest ? rest.shade : 1); g.fillStyle = sh0; g.beginPath(); g.arc(x0, y0, R * 1.72, 0, TAU); g.fill();
-    if (pr > .01 && !mid) { const pg = g.createRadialGradient(x0, y0, R * .45, x0, y0, R * 1.85); pg.addColorStop(0, `rgba(110,168,254,${.16 * pr})`); pg.addColorStop(.55, `rgba(110,168,254,${.28 * pr})`); pg.addColorStop(1, 'rgba(110,168,254,0)'); g.globalAlpha = A * f; g.fillStyle = pg; g.beginPath(); g.arc(x0, y0, R * 1.85, 0, TAU); g.fill(); }
+    // a soft dark shade behind him, cached so we do not allocate new gradients every frame
+    const shKey = `${x0}|${y0}|${Math.round(R * 10)}|${Math.round(sv * 20)}`;
+    if (shKey !== shadeCache.k) {
+      const q = g.createRadialGradient(x0, y0, R * .9, x0, y0, R * 1.72);
+      q.addColorStop(0, `rgba(14,15,19,${.62 + .32 * sv})`); q.addColorStop(.6 + .12 * sv, `rgba(14,15,19,${.46 + .44 * sv})`); q.addColorStop(1, 'rgba(14,15,19,0)');
+      shadeCache.k = shKey; shadeCache.g = q;
+    }
+    g.globalAlpha = A * f * (mid ? sm(p9 * 1.6) : rest ? rest.shade : 1); g.fillStyle = shadeCache.g; g.beginPath(); g.arc(x0, y0, R * 1.72, 0, TAU); g.fill();
+    if (pr > .01 && !mid) {
+      const pgKey = `${x0}|${y0}|${Math.round(R * 10)}|${Math.round(pr * 20)}`;
+      if (pgKey !== pressCache.k) {
+        const q = g.createRadialGradient(x0, y0, R * .45, x0, y0, R * 1.85);
+        q.addColorStop(0, `rgba(110,168,254,${.16 * pr})`); q.addColorStop(.55, `rgba(110,168,254,${.28 * pr})`); q.addColorStop(1, 'rgba(110,168,254,0)');
+        pressCache.k = pgKey; pressCache.g = q;
+      }
+      g.globalAlpha = A * f; g.fillStyle = pressCache.g; g.beginPath(); g.arc(x0, y0, R * 1.85, 0, TAU); g.fill();
+    }
     if (!mid) { g.globalAlpha = (.4 + .52 * pr) * br * (1 - mo) * A * f * (rest ? rest.clock : 1); g.strokeStyle = pr > .15 ? '#6ea8fe' : '#fff'; g.lineWidth = 1.2 + 1.6 * pr; g.beginPath(); g.arc(x0, y0, R, 0, TAU); g.stroke(); }
     if (rip < 1 && !mid && !still.matches) { const rr = R * (1 + .75 * (1 - (1 - rip) ** 2)); g.globalAlpha = .72 * (1 - rip) ** 2 * A * f; g.strokeStyle = '#6ea8fe'; g.lineWidth = Math.max(.8, 2.4 * (1 - rip)); g.beginPath(); g.arc(x0, y0, rr, 0, TAU); g.stroke(); }
     L.glow(g, x0, y0, R, A * br * (mid ? sm(p9 * 1.3 - .3) : rest ? rest.clock : 1), 1 - .27 * mo);
