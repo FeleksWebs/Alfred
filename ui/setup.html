@@ -1,0 +1,64 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'"><title>Alfred Setup</title><link rel="stylesheet" href="base.css"><style>
+:root{--b:#6ea8fe;--m:#aab4c2;--l:#292e38;--g:#4fd18b;--y:#ffd640;--card:#181b21;--bg:#111317}
+html,body{background:var(--bg);margin:0;height:100%}
+main{height:100%;display:flex;flex-direction:column;border:1px solid #323742;background:var(--bg);overflow:hidden}
+header{display:flex;align-items:center;gap:10px;padding:12px 14px 12px 18px;background:var(--card);border-bottom:1px solid var(--l);flex:none;-webkit-app-region:drag}
+header>svg{fill:var(--b);flex:none}
+h1{font-size:16.5px;font-weight:600;margin:0;white-space:nowrap}
+.pill{font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid #303746;background:#12151b;color:var(--m);white-space:nowrap}
+.pill.ok{color:var(--g);border-color:#264c38;background:#12241b}
+.pill.warn{color:var(--y);border-color:#5a4a24;background:#262013}
+.hnote{margin-left:auto;font-size:12px;color:var(--m);white-space:nowrap}
+button,input,label{-webkit-app-region:no-drag}
+.ib{width:34px;height:34px;border:0;border-radius:8px;background:none;color:var(--m);display:grid;place-items:center;cursor:pointer;flex:none}
+.ib svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ib:hover{background:#252a34;color:#fff}
+#steps{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;padding:10px 16px;background:#14171d;border-bottom:1px solid var(--l);flex:none}
+.stp{padding:7px 9px;border-radius:9px;border:1px solid #2e3442;background:#181b21;color:var(--m);font:inherit;font-size:12px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stp:hover{border-color:#525c70;color:#fff}
+.stp.on{background:#1d3050;border-color:var(--b);color:#fff;font-weight:600}
+.stp.done{color:var(--g);border-color:#284a38}
+#body{flex:1;min-height:0;overflow-y:auto;padding:20px 24px;display:flex;flex-direction:column;gap:16px;scrollbar-width:thin;scrollbar-color:#444b5a transparent}
+#body h2{margin:0;font-size:20px;font-weight:600;color:#fff}
+.sub{margin:4px 0 0;font-size:13.5px;color:var(--m);line-height:1.5}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.g2{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.box{border-radius:12px;border:1px solid #2b3342;background:#161a21;padding:13px 15px;display:flex;flex-direction:column;gap:8px}
+.box.hi{background:#141c28;border-color:#2f496e}
+.box b{font-size:13.5px;font-weight:600;color:#eef2f8}
+.box p{margin:0;font-size:12.5px;color:var(--m);line-height:1.45}
+.okt{color:var(--g)}
+.blt{color:var(--b)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.row.sp{justify-content:space-between}
+.ch{padding:7px 12px;border-radius:8px;border:1px solid #353d4d;background:#111317;color:#dce3ee;font:inherit;font-size:12.5px;cursor:pointer}
+.ch:hover{border-color:#5a657a;color:#fff}
+.ch.on{background:#1d3050;border-color:var(--b);color:#fff;font-weight:600}
+.opt{width:100%;text-align:left;padding:12px 14px;border-radius:11px;border:1px solid #2e3645;background:#141820;color:#e5eaf2;font:inherit;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.opt:hover{border-color:#52607a;background:#191f2a}
+.opt.on{border-color:var(--b);background:#172336;box-shadow:inset 0 0 0 1px #6ea8fe55}
+.opt strong{display:block;font-size:13.5px;font-weight:600;color:#fff}
+.opt small{display:block;font-size:12px;color:var(--m);margin-top:2px}
+input[type=text]{width:100%;height:34px;padding:0 11px;border-radius:8px;border:1px solid #353d4d;background:#0e1014;color:#fff;font:inherit;font-size:13px;outline:0}
+input[type=text]:focus{border-color:var(--b)}
+label.ck{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:#dce3ee;cursor:pointer}
+label.ck input{width:16px;height:16px;accent-color:var(--b);cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;border:1px solid #303848;background:#11141a;font-size:12px;color:#d6dce6}
+.chip button{border:0;background:none;color:var(--m);cursor:pointer;padding:0;font-size:13px;line-height:1}
+.chip button:hover{color:#fff}
+.sumrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;border-radius:9px;border:1px solid #293140;background:#141820;font-size:12.5px}
+.sumrow span{color:var(--m)}
+.sumrow b{color:#f0f4fa;font-weight:500;text-align:right}
+.tips{margin:0;padding-left:18px;font-size:12.5px;color:var(--m);line-height:1.65}
+.tips b{color:#e6ecf5}
+footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;background:var(--card);border-top:1px solid var(--l);flex:none}
+.btn{height:36px;padding:0 15px;border-radius:9px;border:1px solid #3a4252;background:#12151b;color:#e3e8f0;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+.btn:hover{background:#232936;border-color:#5b667c;color:#fff}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.pri{background:#2b5aa6;border-color:#4b7fd1;color:#fff;font-weight:600}
+.btn.pri:hover{background:#346bc4}
+.btn.ghost{border-color:transparent;background:none;color:var(--m)}
+.btn.ghost:hover{color:#fff;background:#1d222c}
+@media(max-width:660px){.g3,.g2{grid-template-columns:1fr}#steps{grid-template-columns:repeat(2,1fr)}.hnote{display:none}#body{padding:14px 16px}}
+</style></head><body><main role="dialog" aria-labelledby="t"><header><svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="2.5" r="1.4"/><circle cx="15.3" cy="4.7" r="1.4"/><circle cx="17.5" cy="10" r="1.4"/><circle cx="15.3" cy="15.3" r="1.4"/><circle cx="10" cy="17.5" r="1.4"/><circle cx="4.7" cy="15.3" r="1.4"/><circle cx="2.5" cy="10" r="1.4"/><circle cx="4.7" cy="4.7" r="1.4"/></svg><h1 id="t">Alfred Setup</h1><span class="pill" id="stag">Stage 1 of 5</span><span class="hnote">Everything can be changed later in Settings</span><button class="ib" id="x" type="button" aria-label="Close"><svg width="15" height="15" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg></button></header><nav id="steps" aria-label="Installation stages"></nav><section id="body" aria-live="polite"></section><footer><button class="btn" id="back" type="button">Back</button><div class="row"><button class="btn ghost" id="skip" type="button">Skip for now</button><button class="btn pri" id="next" type="button">Continue</button></div></footer></main><script src="setup.js"></script></body></html>

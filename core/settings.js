@@ -100,6 +100,7 @@ function rows(state = {}) {
         { id: 'login', kind: 'switch', name: 'Start with Windows', help: 'Start Alfred automatically when you sign in to Windows.', value: !!s.login },
         { id: 'autoUpdate', kind: 'switch', name: 'Check GitHub for updates', help: 'Checks GitHub Releases for newer signed versions of Alfred and asks before opening the download. Off by default.', value: !!s.autoUpdate },
         { id: 'checkUpdate', kind: 'button', name: 'Check for updates now', help: 'Check GitHub Releases once for a newer version of Alfred without installing anything automatically.', value: null, label: 'Check' },
+        { id: 'setupWizard', kind: 'button', name: 'Run setup wizard', help: 'Open the 5-stage setup wizard to configure AI, voice, Thunderbird email, calendar, and privacy.', value: null, label: 'Open' },
         { id: 'checkPC', kind: 'button', name: 'Check this PC', help: 'Check your hardware and time your local AIs without changing anything.', value: null, label: 'Check' },
         { id: 'devMode', kind: 'switch', name: 'Developer mode', help: 'Unlock builder tools, stress tests, and self-development options on this PC. Off by default for regular users.', value: devOn }
       ]

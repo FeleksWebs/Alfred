@@ -2,7 +2,7 @@
 const { app, BrowserWindow, Tray, Menu, nativeImage, screen, shell, ipcMain, safeStorage, powerMonitor, powerSaveBlocker, session, utilityProcess, dialog, clipboard } = require('electron');
 const path = require('path');
 const { taskForAI, aboutMe, isRequest } = require('./core/asked');
-const { Store } = require('./core/store'), { Memory } = require('./core/memory'), { Todo } = require('./core/todo'), { Reminders } = require('./core/reminders'), { Jobs, single } = require('./core/jobs'), { Questions } = require('./core/questions'), { Talk } = require('./core/talk'), { icon } = require('./core/icon'), { dark } = require('./core/sun'), { yesNo } = require('./core/answers'), { iso, parseWhen, say: sayDate, longDate } = require('./core/dates'), native = require('./win/native'), LOOKS = require('./core/looks'), PEEK = require('./core/peek'), RAIL = require('./core/rail'), DOCK = require('./core/dock'), SUMM = require('./core/summary'), SKILL = require('./core/skill'), HOT = require('./core/hot'), WALK = require('./core/walk'), STUDY = require('./core/study'), ARR = require('./core/arrange'), WINS = require('./win/windows'), NOTE = require('./core/note'), JOUR = require('./core/journal'), { Self } = require('./core/self'), { alike } = require('./core/memory'), READF = require('./core/readwork'), HABITS = require('./core/habits'), LEARN = require('./core/learn'), MANNER = require('./core/manner'), KOR = require('./core/korean'), pc = require('./core/pccheck'), { Brain, findHistory } = require('./core/brain'), { Wishes, missed, honest } = require('./core/wishes'), { makeAct, short } = require('./core/act'), { run: runExam, report: examReport, CASES } = require('./core/exam'), STRESS = require('./core/stress'), { look } = require('./core/open'), { Calendar } = require('./core/calendar'), { offer } = require('./core/advice'), { Team, yesTeam, keepAsk, reuseAsk, isPersonal, cancels, NAME: TEAM } = require('./core/team'), { Mail, pick: pickMail } = require('./core/mail'), { secret } = require('./core/memory'), { nameOf } = require('./core/asked'), { compose, hide: hidePrivate } = require('./core/report'), CALW = require('./core/calwrite'), CALE = require('./core/caledit'), FIND = require('./core/find'), EVE = require('./core/evening'), GROUPS = require('./core/groups'), TODAY = require('./core/today'), CARD = require('./core/daycard'), USE = require('./core/usage'), { Ear } = require('./core/hear'), { Mouth } = require('./core/mouth'), { pieces } = require('./core/aloud'), SETTINGS = require('./core/settings'), AIS = require('./core/ais'), RELAY = require('./core/relay'), UPDATER = require('./core/updater'), TRIAGE = require('./core/triage'), BUGINBOX = require('./core/buginbox'), SCREENS = require('./core/screens'), TABS = require('./core/tabs'), CHATSIZE = require('./core/chatsize'), { Overlay } = require('./core/overlay'), FLING = require('./core/fling'), { cleanSinks, pickSink, matchSink } = require('./core/sink');
+const { Store } = require('./core/store'), { Memory } = require('./core/memory'), { Todo } = require('./core/todo'), { Reminders } = require('./core/reminders'), { Jobs, single } = require('./core/jobs'), { Questions } = require('./core/questions'), { Talk } = require('./core/talk'), { icon } = require('./core/icon'), { dark } = require('./core/sun'), { yesNo } = require('./core/answers'), { iso, parseWhen, say: sayDate, longDate } = require('./core/dates'), native = require('./win/native'), LOOKS = require('./core/looks'), PEEK = require('./core/peek'), RAIL = require('./core/rail'), DOCK = require('./core/dock'), SUMM = require('./core/summary'), SKILL = require('./core/skill'), HOT = require('./core/hot'), WALK = require('./core/walk'), STUDY = require('./core/study'), ARR = require('./core/arrange'), WINS = require('./win/windows'), NOTE = require('./core/note'), JOUR = require('./core/journal'), { Self } = require('./core/self'), { alike } = require('./core/memory'), READF = require('./core/readwork'), HABITS = require('./core/habits'), LEARN = require('./core/learn'), MANNER = require('./core/manner'), KOR = require('./core/korean'), pc = require('./core/pccheck'), { Brain, findHistory } = require('./core/brain'), { Wishes, missed, honest } = require('./core/wishes'), { makeAct, short } = require('./core/act'), { run: runExam, report: examReport, CASES } = require('./core/exam'), STRESS = require('./core/stress'), { look } = require('./core/open'), { Calendar } = require('./core/calendar'), { offer } = require('./core/advice'), { Team, yesTeam, keepAsk, reuseAsk, isPersonal, cancels, NAME: TEAM } = require('./core/team'), { Mail, pick: pickMail } = require('./core/mail'), { secret } = require('./core/memory'), { nameOf } = require('./core/asked'), { compose, hide: hidePrivate } = require('./core/report'), CALW = require('./core/calwrite'), CALE = require('./core/caledit'), FIND = require('./core/find'), EVE = require('./core/evening'), GROUPS = require('./core/groups'), TODAY = require('./core/today'), CARD = require('./core/daycard'), USE = require('./core/usage'), { Ear } = require('./core/hear'), { Mouth } = require('./core/mouth'), { pieces } = require('./core/aloud'), SETTINGS = require('./core/settings'), AIS = require('./core/ais'), RELAY = require('./core/relay'), UPDATER = require('./core/updater'), TRIAGE = require('./core/triage'), BUGINBOX = require('./core/buginbox'), SETUP = require('./core/setup'), SCREENS = require('./core/screens'), TABS = require('./core/tabs'), CHATSIZE = require('./core/chatsize'), { Overlay } = require('./core/overlay'), FLING = require('./core/fling'), { cleanSinks, pickSink, matchSink } = require('./core/sink');
 
 app.setName('Alfred Desk Buddy'); // his data lives in the Windows user folder, never in the project folder
 if (process.env.ALFRED_DATA) app.setPath('userData', process.env.ALFRED_DATA);
@@ -13,7 +13,7 @@ if (!process.env.ALFRED_GPU) app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); // the ring keeps its picture while windows cover it
 if (!app.requestSingleInstanceLock()) app.quit();
 const SIZES = { small: 74, normal: 96, large: 124 }, WIN = { w: 1040, h: 800 };
-let wishes, brain, store, set, memory, todo, reminders, jobs, questions, talk, tray, ring, chat, mem, cfg, dayWin, teamWin = null, teamLog = null, bugsWin = null, launch, ringReady = false, chatReady = false;
+let wishes, brain, store, set, memory, todo, reminders, jobs, questions, talk, tray, ring, chat, mem, cfg, dayWin, teamWin = null, teamLog = null, bugsWin = null, setupWin = null, launch, ringReady = false, chatReady = false;
 let shown = false, quietAt = 0, busy = 0, hold = false, flying = false, display = null, current = null, iconNow = { colour: 'white', shape: 'ring' }, iconTok = 0, chatLog = [], sayT = 0, lastState = '', held = false, news = 0;
 const sir = () => set.sir, T = t => typeof t === 'string' ? t.replace(/\bAI team\b/g, set.teamName || 'online team') : t, S = t => T(talk.s(t)), page = f => path.join(__dirname, 'ui', f);
 const opts = extra => ({ show: false, frame: false, transparent: true, resizable: false, thickFrame: false, hasShadow: false, roundedCorners: false, skipTaskbar: true, maximizable: false, minimizable: false, fullscreenable: false, backgroundColor: '#00000000', webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, devTools: !app.isPackaged }, ...extra });
@@ -422,7 +422,7 @@ const focusChat = () => { warmUp(); clearTimeout(leaveT); chatOpen = true; if (q
 function bigChat(on = true) { chatBig = on; clearTimeout(quietT); if (!chatOpen || !chat) { openChat(); return; } if (chat) chat.setAlwaysOnTop(!on, 'floating'); sizeChat(); if (on || !chat.isFocused()) { chat.show(); chat.focus(); } }
 /** The buttons in the chat: the same things as the right click on his icon */
 function chatMenu() { chat?.webContents.send('menu', { hid: !!set.hid, place: placeNow(), folders: (set.private || []).map(f => path.basename(f)), dev: isDev(), bugsNew: isDev() ? bugNewCount() : 0 }); }
-const SHOWS = { thinking: () => { call(false); thinking(true); setTimeout(() => thinking(false), 9000); }, question: () => ask('Shall I show you the memories, {sir}?', y => { if (y) openMemories(); return y ? 'Here they are, {sir}.' : 'As you wish, {sir}.'; }), mail: () => newsIn('mail', S('This is how an email looks, {sir}.')), clock: () => newsIn('clock', S('This is how a calendar change looks, {sir}.')), finished: () => finished(S('This is how a finished job looks, {sir}.')), jobs: () => demoJobs(), fly: async () => { if (!shown) { call(false); await pause(1200); } const t = await move(); if (t) words(t); }, first: () => { set.step = 0; saveSet(); begin(); } };
+const SHOWS = { thinking: () => { call(false); thinking(true); setTimeout(() => thinking(false), 9000); }, question: () => ask('Shall I show you the memories, {sir}?', y => { if (y) openMemories(); return y ? 'Here they are, {sir}.' : 'As you wish, {sir}.'; }), mail: () => newsIn('mail', S('This is how an email looks, {sir}.')), clock: () => newsIn('clock', S('This is how a calendar change looks, {sir}.')), finished: () => finished(S('This is how a finished job looks, {sir}.')), jobs: () => demoJobs(), fly: async () => { if (!shown) { call(false); await pause(1200); } const t = await move(); if (t) words(t); }, first: () => { openSetup(false); } };
 function stopAll() { demo++; team.stop(); long?.abort(); brain.stop(); mouth.hush(); jobs.list = []; light(null, 0); push(); hide(); closeChat(); }
 function chatButton(v) {
   const [k, x] = String(v).split(':'); if (k === 'bugs' && isDev()) return openBugs(); if (k === 'memories') openMemories(); if (k === 'day') openDay(); if (k === 'settings') openSettings(); if (k === 'teach') { wishes.write(); shell.openPath(wishes.file); } if (k === 'place' && ['top', 'flow', 'hidden'].includes(x)) setPlace(x);
@@ -1424,6 +1424,7 @@ function applySetting(id, v) {
   else if (id === 'login') setLogin(v);
   else if (id === 'autoUpdate') { set.autoUpdate = !!v; saveSet(); if (set.autoUpdate && set.online !== false) checkGithubUpdate(false); }
   else if (id === 'checkUpdate') { checkGithubUpdate(true); }
+  else if (id === 'setupWizard') { openSetup(false); }
   else if (id === 'model') { if (v === 'off') { brain.free(); set.model = 'off'; saveSet(); } else if (v === 'on') { set.model = null; saveSet(); warmT = 0; warmUp(); } else { brain.free(); set.model = v; warmT = 0; saveSet(); } }
   else if (id === 'orders') { set.orders = v; saveSet(); }
   else if (id === 'devMode') { set.devMode = !!v; saveSet(); }
@@ -1622,13 +1623,90 @@ function menu() {
   if (!tray) return; const M = (label, click, x = {}) => ({ label, click, ...x });
   tray.setContextMenu(Menu.buildFromTemplate([
     M(set.hid ? 'Bring Alfred back' : 'Call or hide Alfred', () => shown && !set.hid ? hide() : call()), { label: 'The circle', submenu: [['top', 'Always on top'], ['flow', 'Comes and goes'], ['hidden', 'Hidden']].map(([k, n]) => ({ label: n, type: 'radio', checked: placeNow() === k, click: () => setPlace(k) })) }, M('Open the chat', openChat), M('Open the big chat', () => bigChat(true)), M('Show memories', openMemories), { label: 'Private folders', submenu: [M('Keep a folder private\u2026', keepPrivate), ...(set.private || []).map(f => M('Search again: ' + path.basename(f), () => { set.private = set.private.filter(x => x !== f); saveSet(); }))] }, M('Open the list of things to teach him', () => { wishes.write(); shell.openPath(wishes.file); }), { type: 'separator' },
-    { label: 'Show me', submenu: [M('Thinking', () => { call(false); thinking(true); setTimeout(() => thinking(false), 9000); }), M('He needs an answer', () => { openChat(); ask('Shall I show you the memories, {sir}?', y => { if (y) openMemories(); return y ? 'Here they are, {sir}.' : 'As you wish, {sir}.'; }); }), M('News: an email', () => newsIn('mail', S('This is how an email looks, {sir}.'))), M('News: calendar', () => newsIn('clock', S('This is how a calendar change looks, {sir}.'))), M('A finished job', () => finished(S('This is how a finished job looks, {sir}.'))), M('Three jobs at once', demoJobs), M('Fly to the other monitor', async () => { if (!shown) { call(false); await pause(1200); } const t = await move(); if (t) words(t); }), M('First start again', () => { set.step = 0; saveSet(); begin(); })] },
+    { label: 'Show me', submenu: [M('Thinking', () => { call(false); thinking(true); setTimeout(() => thinking(false), 9000); }), M('He needs an answer', () => { openChat(); ask('Shall I show you the memories, {sir}?', y => { if (y) openMemories(); return y ? 'Here they are, {sir}.' : 'As you wish, {sir}.'; }); }), M('News: an email', () => newsIn('mail', S('This is how an email looks, {sir}.'))), M('News: calendar', () => newsIn('clock', S('This is how a calendar change looks, {sir}.'))), M('A finished job', () => finished(S('This is how a finished job looks, {sir}.'))), M('Three jobs at once', demoJobs), M('Fly to the other monitor', async () => { if (!shown) { call(false); await pause(1200); } const t = await move(); if (t) words(t); }), M('First start / Setup wizard', () => openSetup(false))] },
     M('My day', openDay), M(T('What the AI team said'), () => openTeam(null)),
     M('Settings', openSettings),
     { type: 'separator' }, M('Stop everything', stopAll), M('Quit Alfred', () => app.quit())
   ]));
 }
-function begin() { shown = true; putRing(screen.getPrimaryDisplay()); push(); ring.webContents.send('gather'); awake(30); setTimeout(() => words(S(`${greet()}. I am Alfred.`), 6), 2600); setTimeout(() => { openChat(); reply(FIRST[set.step].ask(), { choices: FIRST[set.step].choices }); }, 5200); }
+async function openSetup(isFirstRun = false) {
+  if (setupWin && !setupWin.isDestroyed()) { toFront(setupWin); return; }
+  const box = boxAt(840, 640);
+  const w = setupWin = new BrowserWindow(opts({ ...box, minWidth: 520, minHeight: 460, resizable: true, title: 'Alfred Setup', skipTaskbar: false, icon: img({ colour: 'white', back: true }), transparent: false, backgroundColor: '#111317', thickFrame: true, hasShadow: true, roundedCorners: true }));
+  w.isFirstRun = !!isFirstRun;
+  placeWin(w, box); w.setMenu(null); w.loadFile(page('setup.html'));
+  w.readyFor = async () => {
+    if (w.isDestroyed()) return;
+    toFront(w);
+    let specs = {};
+    try { specs = await pc.specs(); } catch {}
+    const env = SETUP.detectEnvironment({
+      pcSpecs: specs,
+      mailThere: !!mail?.there,
+      models: brain?.list || [],
+      detectedAIs: team?.detected?.() || [],
+      set
+    });
+    if (!w.isDestroyed()) w.webContents.send('setup', { env });
+  };
+  w.on('closed', () => { if (setupWin === w) setupWin = null; });
+}
+async function setupAction(v) {
+  if (!setupWin || setupWin.isDestroyed() || !v || typeof v !== 'object') return;
+  if (v.op === 'getTb') { shell.openExternal(SETUP.THUNDERBIRD_URL); return; }
+  if (v.op === 'recheckTb') {
+    mail = new Mail([path.join(app.getPath('appData'), 'Thunderbird', 'Profiles')]);
+    if (!setupWin.isDestroyed()) setupWin.webContents.send('setup', { tbFound: !!mail?.there });
+    return;
+  }
+  if (v.op === 'pickCal') {
+    const r = await dialog.showOpenDialog(setupWin, { title: 'Choose a folder with .ics calendar files', properties: ['openDirectory'] });
+    if (!r.canceled && r.filePaths[0] && !setupWin.isDestroyed()) setupWin.webContents.send('setup', { calDir: r.filePaths[0] });
+    return;
+  }
+  if (v.op === 'pickPrivate') {
+    const r = await dialog.showOpenDialog(setupWin, { title: 'Choose a folder Alfred must never search', properties: ['openDirectory'] });
+    if (!r.canceled && r.filePaths[0] && !setupWin.isDestroyed()) setupWin.webContents.send('setup', { addPrivate: r.filePaths[0] });
+    return;
+  }
+  if (v.op === 'connectAI') {
+    await connectAI().catch(e => logErr('setup connectAI: ' + e.message));
+    if (setupWin && !setupWin.isDestroyed()) setupWin.webContents.send('setup', { detectedAIs: team?.detected?.() || [] });
+    return;
+  }
+  if (v.op === 'finish') {
+    const models = brain?.list || [];
+    const { nextSet, wantSmartDownload } = SETUP.applyChoices(set, v.choices || {}, { hasSmart: models.includes(SMART) });
+    Object.assign(set, nextSet);
+    set.step = Math.max(set.step || 0, FIRST.length);
+    if (set.calDir) {
+      const home = path.dirname(app.getPath('exe'));
+      calendar = new Calendar([set.calDir, path.join(home, 'calendar'), path.join(home, '..', 'calendar')]);
+    }
+    talk.team = set.online !== false;
+    setLogin(!!set.login);
+    if (set.model === 'off') brain?.free();
+    else warmUp();
+    saveSet();
+    push();
+    const w = setupWin;
+    if (w && !w.isDestroyed()) w.close();
+    if (wantSmartDownload) smarter();
+    openChat();
+    reply(S('All ready, {sir}. Try: remind me in 10 minutes to stretch.'));
+    words(S('At your service, {sir}.'));
+  }
+}
+function begin() {
+  shown = true; putRing(screen.getPrimaryDisplay()); push(); ring.webContents.send('gather'); awake(30);
+  if (process.env.ALFRED_TEST) {
+    setTimeout(() => words(S(`${greet()}. I am Alfred.`), 6), 2600);
+    setTimeout(() => { openChat(); reply(FIRST[set.step].ask(), { choices: FIRST[set.step].choices }); }, 5200);
+    return;
+  }
+  setTimeout(() => words(S(`${greet()}. I am Alfred.`), 6), 1800);
+  setTimeout(() => openSetup(true), 2400);
+}
 
 ipcMain.on('ui', (e, what, v) => {
   const w = BrowserWindow.fromWebContents(e.sender); if (!w) return;
@@ -1641,6 +1719,7 @@ ipcMain.on('ui', (e, what, v) => {
   if (w === dayWin) { if (what === 'ready') { showDay(); if (!dayWin.isVisible()) toFront(dayWin); dayMail(); } if (what === 'height' && Number.isFinite(v)) { const b = dayWin.getBounds(), a = screen.getDisplayMatching(b).workArea, h = Math.round(Math.max(300, Math.min(v, a.height - 20))); if (h !== b.height) { const y = dayWin.isVisible() ? b.y : a.y + (a.height - h) / 2; placeWin(dayWin, { ...b, height: h, y: Math.round(Math.max(a.y, Math.min(y, a.y + a.height - h))) }); } } if (what === 'close') dayWin.close(); if (what === 'mail' && Number.isInteger(v)) dayRead(v); return; }
   if (w === teamWin) { if (what === 'ready') w.readyFor?.(); if (what === 'close') w.close(); if (what === 'team' && v) { if (v.op === 'pin') { w.pinned = !!v.on; w.byItself = false; clearTimeout(teamT); w.setAlwaysOnTop(w.pinned, 'floating'); } if (v.op === 'use') { w.byItself = false; clearTimeout(teamT); } if (v.op === 'in') teamIn = true; if (v.op === 'out') teamIn = false; } return; }
   if (w === bugsWin) { if (what === 'ready') w.readyFor?.(); if (what === 'close') w.close(); if (what === 'bugs') bugsAction(v); return; }
+  if (w === setupWin) { if (what === 'ready') w.readyFor?.(); if (what === 'close') w.close(); if (what === 'setup') setupAction(v).catch(e => logErr('setup: ' + e.message)); return; }
   if (w === cfg) { if (what === 'ready') showSettings(); if (what === 'close') cfg.close(); if (what === 'set' && v && typeof v === 'object' && SETTINGS.check(v.id, v.value, settingsState())) applySetting(v.id, v.value); return; }
   if (what === 'ready' && w.readyFor) w.readyFor();
 });
