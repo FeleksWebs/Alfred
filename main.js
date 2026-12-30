@@ -340,7 +340,7 @@ function thinking(on) {
 }
 function newsIn(kind, t) { news = 1; newsNow = { colour: 'violet', shape: kind }; setIcon('violet', kind); if (busy) return; appear(t, 5, { shape: kind }); light('violet', 1); }
 function finished(t) { news = 1; newsNow = { colour: 'green', shape: 'ring' }; setIcon('green', 'ring', 10); if (busy) return; appear(t, 5, { green: true }); light('green', 1); }
-function ask(t, f, once) { questions.ask(t, f, once); tick(); }
+function ask(t, f, once, extra) { questions.ask(t, f, once, extra); tick(); }
 // ---------- habits: counted once a minute, asked about once a day at most ----------
 const hhmm = d => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); let self = null, habits = null, habitT = 0, habitSave = 0; const mayNotice = k => set.notice && k in set.notice ? !!set.notice[k] : buildersPC, setNotice = (k, on) => { set.notice = { ...Object.fromEntries(Object.keys(HABITS.KINDS).map(x => [x, mayNotice(x)])), [k]: on }; saveSet(); };
 function keepHabit(h, self = false) { const r = memory.remember(h.text, { source: 'noticed', kind: 'habit' }); if (r.ok && r.item) { r.item.of = h.kind; r.item.habit = h.id; if (r.item.status === 'waiting') memory.keep(r.item.id); else memory.save(); push(); showMemories(); if (self) { reply(S(`I noted something myself, {sir}: ${h.text[0].toLowerCase() + h.text.slice(1)}. Say forget that if it is wrong.`)); talk.did('that memory is gone', () => { memory.forget(r.item.id); habits.lost(h.kind); push(); }); } } }
@@ -393,7 +393,7 @@ function tock() {
   if (set.top && !set.hid && !busy && !flying && !hold && ringReady && set.step >= FIRST.length && !(overlay.stay && overlay.mode === 'front')) { if (!shown) { putRing(freeDisplay()); shown = true; } overlay.remain(); push(); }
   if (shown && !set.hid && !set.top && (set.away ?? 5) > 0 && overlay.mode === 'back' && !busy && !hold && !flying && !current && !questions.open && !chatOpen && set.step >= FIRST.length && !jobs.view().length && Date.now() - Math.max(quietAt, bootAt) > (set.away ?? 5) * 6e4) { shown = false; push(); }
   noticing(); updateTick(); selfTick(); walkTick(); followEvents(); for (const i of reminders.due(!!busy)) due(i);
-  const q = questions.tick(!!busy || !!korean?.on); if (q) { if (q.end) { seen(); } else { const t = S(q.text); setIcon('yellow'); appear(t, 8); light('yellow', 1); if (set.hid && !chatOpen) spoken(0, true).then(() => leaveSoon(40)); reply(t, { choices: q.again ? ['Tonight', 'Tomorrow'] : ['Yes', 'No', "I don't know"] }); } }
+  const q = questions.tick(!!busy || !!korean?.on); if (q) { if (q.end) { seen(); } else { const t = S(q.text); setIcon('yellow'); appear(t, 8); light('yellow', 1); if (set.hid && !chatOpen) spoken(0, true).then(() => leaveSoon(40)); reply(t, { card: q.card || null, choices: q.again ? ['Tonight', 'Tomorrow'] : (q.choices ?? ['Yes', 'No', "I don't know"]) }); } }
   orders(); push(); if (shown && !flying) layer(); showLaunch(); const n = reminders.nextAt(); clearTimeout(ticking); ticking = setTimeout(tick, Math.max(20, Math.min(1000, n ? Math.max(0, n - Date.now()) || 1000 : 1000)));
 }
 
@@ -425,7 +425,7 @@ function chatMenu() { chat?.webContents.send('menu', { hid: !!set.hid, place: pl
 const SHOWS = { thinking: () => { call(false); thinking(true); setTimeout(() => thinking(false), 9000); }, question: () => ask('Shall I show you the memories, {sir}?', y => { if (y) openMemories(); return y ? 'Here they are, {sir}.' : 'As you wish, {sir}.'; }), mail: () => newsIn('mail', S('This is how an email looks, {sir}.')), clock: () => newsIn('clock', S('This is how a calendar change looks, {sir}.')), finished: () => finished(S('This is how a finished job looks, {sir}.')), jobs: () => demoJobs(), fly: async () => { if (!shown) { call(false); await pause(1200); } const t = await move(); if (t) words(t); }, first: () => { openSetup(false); } };
 function stopAll() { demo++; team.stop(); long?.abort(); brain.stop(); mouth.hush(); jobs.list = []; light(null, 0); push(); hide(); closeChat(); }
 function chatButton(v) {
-  const [k, x] = String(v).split(':'); if (k === 'bugs' && isDev()) return openBugs(); if (k === 'memories') openMemories(); if (k === 'day') openDay(); if (k === 'settings') openSettings(); if (k === 'teach') { wishes.write(); shell.openPath(wishes.file); } if (k === 'place' && ['top', 'flow', 'hidden'].includes(x)) setPlace(x);
+  const [k, x] = String(v).split(':'); if (k === 'bugs' && isDev()) return openBugs(); if (k === 'team') return openTeam(null); if (k === 'memories') openMemories(); if (k === 'day') openDay(); if (k === 'settings') openSettings(); if (k === 'teach') { wishes.write(); shell.openPath(wishes.file); } if (k === 'place' && ['top', 'flow', 'hidden'].includes(x)) setPlace(x);
   if (k === 'show' && Object.hasOwn(SHOWS, x)) { if (set.hid) call(false); SHOWS[x](); } if (k === 'keep') keepPrivate().then(() => { menu(); chatMenu(); }); if (k === 'search') { const f = (set.private || [])[+x]; if (f) { set.private = set.private.filter(y => y !== f); saveSet(); menu(); chatMenu(); } } if (k === 'big') bigChat(true); if (k === 'small') bigChat(false); if (k === 'stop') stopAll(); if (k === 'quit') app.quit();
 }
 /** Where the circle is: always on top, coming and going (he rises when he is needed), or hidden */
@@ -514,17 +514,23 @@ const toList = (wish, quiet = false) => { const r = wishes.add(wish, 'cannot'); 
 /** Waits for his choice. When he speaks of something else, the wish still goes on the list, so it is never lost */
 function skillPending(wish, now) { talk.pending = x => { const a = SKILL.answer(x, now); if (a === 'build') return { say: '', act: 'build', wish }; if (a === 'no') return { say: 'As you wish, {sir}.' }; const r = toList(wish, a !== 'list'); return a === 'list' ? { say: r?.secret ? `I must not write down ${r.secret}, {sir}.` : r?.again ? 'It is on the list already, {sir}. I have marked that you asked again.' : 'It is on the list for later, {sir}.' } : null; }; }
 function askSkill(wish, order = false) { if (order && buildHelper() && !building) return buildSkill(wish); const w = skillWords(wish); answer(`${order ? '' : S(w.open) + ' '}${S(w.ask)}`, { choices: w.choices }); skillPending(wish, w.now); }
-function buildSkill(wish, quiet = false) {
-  const h = buildHelper(); if (building) { toList(wish, true); return answer('The team is still building another skill, {sir}, so this one is on the list.'); } if (!h) { toList(wish, true); return answer('I cannot reach the AI team from here, {sir}, so it is on the list.'); }
-  if (secret(wish)) return answer('There is something private in that, {sir}, so I shall not send it.');
-  const clean = hidePrivate(wish).text, id = jobs.start((quiet ? 'Learning: ' : 'Building: ') + clean.slice(0, 28), { kind: 'build', total: 4 }), loud = byVoice; building = { id, wish: clean, stop: false, step: 0, text: 'The AI team is thinking about it' }; jobs.update(id, 0, T('The AI team is writing it')); push(); if (!quiet) answer('Very good, {sir}. The AI team starts now. It takes some minutes, and you can go on meanwhile. I ask you before anything changes.', { noNote: true });
-  const step = (n, text) => { if (!building) return; building.step = n; building.text = text; jobs.update(id, n, T(text)); push(); if (n > 0 && n < 4 && chatOpen) reply(S(`${n * 25}%. ${text}, {sir}.`), { mute: true, noNote: true }); };
-  const done = r => { const was = building; building = null; byVoice = loud; if (was?.stop || r.stopped) { jobs.fail(id, 'Stopped'); return push(); } if (!r.ok) { jobs.fail(id, 'Not built'); if (quiet) jobs.dismiss(id); push(); if (quiet) { if (!r.busy) self.note(`I tried to learn something new (${clean.slice(0, 60)}), but it did not work out.`); return logErr('own build: ' + (r.why || r.big || 'busy')); } toList(clean, true); logErr('build: ' + (r.why || '')); return reply(S(r.big ? `The AI team says this one is too big to build on its own, {sir}: ${r.big} It is on the list for my builders.` : r.busy ? 'My builders are working on me right now, {sir}, so I put it on the list.' : `The AI team could not finish it safely, {sir}, so nothing was changed. It is on the list for my builders.`)); }
-    jobs.finish(id); push(); set.built = { dir: r.dir, plan: r.plan, tries: r.tries, wish: clean, looked: r.looked, own: quiet }; saveSet(); self?.note(`The AI team built a new skill for me: ${r.plan.replace(/[.\s]*$/, '.')}`); if (quiet) { ownReady = true; return; } if (!chatOpen) finished(S('A new skill is ready, {sir}.')); offerBuilt(); };
+function buildSkill(wish, quiet = false, hooks = null) {
+  const h = buildHelper(); if (building) { toList(wish, true); hooks?.onDone?.({ ok: false, busy: true }); return quiet ? null : answer('The team is still building another skill, {sir}, so this one is on the list.'); } if (!h) { toList(wish, true); hooks?.onDone?.({ ok: false, why: 'No builder helper available.' }); return quiet ? null : answer('I cannot reach the AI team from here, {sir}, so it is on the list.'); }
+  if (secret(wish)) { hooks?.onDone?.({ ok: false, why: 'Contained private text.' }); return quiet ? null : answer('There is something private in that, {sir}, so I shall not send it.'); }
+  const clean = hidePrivate(wish).text, id = jobs.start((quiet ? 'Learning: ' : 'Building: ') + clean.slice(0, 28), { kind: 'build', total: 4 }), loud = byVoice; building = { id, wish: clean, stop: false, step: 0, text: 'The AI team is thinking about it' }; jobs.update(id, 0, T('The AI team is writing it')); push(); showTeam(); if (!quiet) answer('Very good, {sir}. The AI team starts now. It takes some minutes, and you can go on meanwhile. I ask you before anything changes.', { noNote: true });
+  const step = (n, text) => { if (!building) return; building.step = n; building.text = text; jobs.update(id, n, T(text)); push(); hooks?.onStep?.(n, text); if (n > 0 && n < 4 && chatOpen && !hooks) reply(S(`${n * 25}%. ${text}, {sir}.`), { mute: true, noNote: true }); };
+  const done = r => { const was = building; building = null; byVoice = loud; showTeam(); if (was?.stop || r.stopped) { jobs.fail(id, 'Stopped'); hooks?.onDone?.({ ok: false, stopped: true }); return push(); } if (!r.ok) { jobs.fail(id, 'Not built'); if (quiet) jobs.dismiss(id); push(); hooks?.onDone?.(r); if (quiet) { if (!r.busy) self.note(`I tried to learn something new (${clean.slice(0, 60)}), but it did not work out.`); return logErr('own build: ' + (r.why || r.big || 'busy')); } toList(clean, true); logErr('build: ' + (r.why || '')); return reply(S(r.big ? `The AI team says this one is too big to build on its own, {sir}: ${r.big} It is on the list for my builders.` : r.busy ? 'My builders are working on me right now, {sir}, so I put it on the list.' : `The AI team could not finish it safely, {sir}, so nothing was changed. It is on the list for my builders.`)); }
+    jobs.finish(id); push(); set.built = { dir: r.dir, plan: r.plan, tries: r.tries, wish: clean, looked: r.looked, own: quiet }; saveSet(); self?.note(`The AI team built a new skill for me: ${r.plan.replace(/[.\s]*$/, '.')}`); hooks?.onDone?.(r); if (quiet) { ownReady = true; return; } if (!chatOpen) finished(S('A new skill is ready, {sir}.')); offerBuilt(); };
   try { delete require.cache[require.resolve(h)]; require(h).build({ wish: clean, step, stopped: () => !!building?.stop, done, project: path.join(path.dirname(app.getPath('exe')), 'project'), modules: path.join(__dirname, 'node_modules') }); } catch (e) { done({ why: e.message }); }
 }
 const goesHot = b => { try { return HOT.plan(JSON.parse(require('fs').readFileSync(path.join(b.dir, 'ready.json'), 'utf8')).files.map(f => f.file), __dirname).ok === true; } catch { return false; } };
-function offerBuilt() { const b = set.built; if (!b) return answer('There is no new skill waiting, {sir}.'); ask(S(`${b.own ? `I noticed that I could not do something you asked for, {sir}: ${b.wish.slice(0, 80)}. So the AI team built it while you were away.` : 'A new skill is ready to go into my system, {sir}.'} ${b.plan.replace(/[.\s]*$/, '.')} ${b.looked ? 'The tests pass and a second AI has looked at it.' : 'The tests pass, but no second AI has looked at it.'} ${goesHot(b) ? 'Shall I put it in? I need no restart.' : 'Shall I put it in and restart?'}`), y => { if (!y) return S('It stays ready, {sir}. Say: put the new skill in.'); setTimeout(putIn, 600); return S('One moment, {sir}.'); }); }
+function offerBuilt() {
+  const b = set.built; if (!b) return answer('There is no new skill waiting, {sir}.');
+  const hot = goesHot(b);
+  const ucard = require('./core/worked').card(`- ${b.plan.replace(/[.\s]*$/, '.')}\n- ${b.looked ? 'Tests passed and a second AI reviewed it.' : 'Tests passed on a safe copy.'}`, app.getVersion());
+  if (hot) ucard.eta = 'instant';
+  ask(S(b.own ? `I noticed that I could not do something you asked for, {sir}: ${b.wish.slice(0, 80)}.` : 'Changes are ready to go into my system, {sir}.'), y => { if (!y) return S('It stays ready, {sir}. Say: put the new skill in.'); setTimeout(putIn, 600); return S('One moment, {sir}.'); }, false, { card: ucard, choices: [] });
+}
 function putIn() {
   const b = set.built, h = buildHelper(); if (!b || !h) return answer('There is no new skill waiting, {sir}.'); const root = path.dirname(app.getPath('exe')); let r; try { delete require.cache[require.resolve(h)]; r = require(h).install({ dir: b.dir, roots: [path.join(root, 'project'), __dirname], backups: path.join(root, 'backups') }); } catch (e) { r = { why: e.message }; }
   if (!r.ok) { logErr('new skill: ' + r.why); if (!r.busy) { toList(b.wish, true); set.built = null; saveSet(); } return answer(r.busy ? 'My builders are working on me right now, {sir}. Please ask again in a while.' : 'I have changed since it was built, {sir}, so it does not fit any more. It is on the list.'); }
@@ -721,7 +727,7 @@ let restartT = 0, updateNew = false, updateAsked = false, wasAway = null, tellT 
 function updateTick() {
   if (Date.now() - tellT < 3000) return; tellT = Date.now(); const idle = require('electron').powerMonitor.getSystemIdleTime(); if (idle > 600) wasAway = true; wasAway ??= false;
   if (updateNew && idle > 300) { updateNew = false; return politeRestart(); } if (busy || idle > 60 || phase !== 'idle' && phase !== 'skip' || asking || mouth?.on || korean?.on) return;
-  if (updateNew && !updateAsked && !questions.open) { updateAsked = true; const n = updateNews(), body = n ? (n.includes('\n') ? `\n${n}\n\n` : ` ${n} `) : ' My builders left no note about what it is. '; return ask(S(`Something new is ready to go into my system, {sir}.${body}Shall I restart myself now? It takes a few seconds.`), y => { if (!y) return S('As you wish, {sir}. I shall do it when you are away.'); updateNew = false; setTimeout(() => politeRestart(0), 600); return S('One moment, {sir}.'); }, true); }
+  if (updateNew && !updateAsked && !questions.open) { updateAsked = true; const n = updateNews(), ucard = require('./core/worked').card(n, app.getVersion()); return ask(S('Something new is ready to go into my system, {sir}.'), y => { if (!y) return S('As you wish, {sir}. I shall do it when you are away.'); updateNew = false; setTimeout(() => politeRestart(0), 600); return S('One moment, {sir}.'); }, true, { card: ucard, choices: [] }); }
   if (wasAway && buildersPC) { wasAway = false; const fs = require('fs'), f = path.join(path.dirname(wishes.file), 'alfred-tell.txt'); try { if (!fs.existsSync(f)) return; const t = fs.readFileSync(f, 'utf8').replace(/\s+/g, ' ').trim().slice(0, 400); fs.unlinkSync(f); if (t) { finished(S('Welcome back, {sir}. I have a reminder for you.')); reply(S(t)); } } catch (e) { logErr('tell: ' + e.message); } }
 }
 let ownReady = false, selfT = 0, selfWork = 0, selfAway = false, selfStart = Date.now();
@@ -854,6 +860,58 @@ async function connectAI() {
   answer(`Connected ${AIS.LABELS[kind]}, {sir}.`);
 }
 const clearAsk = () => { lastAsk = null; sayNo++; };
+const teamProviderOf = name => ({ gemini: 'gemini', claude: 'claude', chatgpt: 'codex', codex: 'codex', copilot: 'copilot' })[String(name || '').toLowerCase().trim()] || null;
+async function followUpTeam(lid, text) {
+  if (!teamLog || !text) return;
+  const item = teamLog.get(lid);
+  if (!item || item.state === 'wait') return;
+  if (set.online === false) { teamLog.followUp(lid, text); teamLog.got(lid, { state: 'none', why: 'The online team is switched off in Settings.' }); showTeam(lid); return; }
+  if (secret(text)) { teamLog.followUp(lid, text); teamLog.got(lid, { state: 'none', why: 'That looked private, so Alfred did not send it.' }); showTeam(lid); return; }
+  if (teamBusy) return;
+  const whoPref = teamProviderOf(item.who);
+  const avail = team.who(whoPref);
+  if (!avail.length) { teamLog.followUp(lid, text); teamLog.got(lid, { state: 'none', why: 'No online AI is connected on this PC.' }); showTeam(lid); return; }
+  if (!teamLog.followUp(lid, text)) return;
+  teamBusy = true;
+  const prompt = teamLog.contextPrompt(lid);
+  const id = jobs.start(T(`Replying to ${item.who || 'the AI team'}`), { kind: 'team' }), me = demo;
+  showTeam(lid); push();
+  try {
+    const r = await team.ask(prompt, { first: whoPref, on: n => { const j = jobs.get(id); if (j) j.name = 'Asking ' + n; teamLog?.asking(lid, n); showTeam(lid); push(); } });
+    teamLog?.got(lid, r.text ? { text: r.text, who: r.who } : { state: me !== demo || r.stopped ? 'stopped' : 'none', why: (r.tried || []).join('\n') });
+    showTeam(lid);
+    if (me !== demo || r.stopped) { jobs.fail(id, 'Stopped'); push(); return; }
+    if (!r.text) { jobs.fail(id, 'No answer'); push(); logErr('team follow-up: ' + (r.tried || []).join(', ')); return; }
+    jobs.finish(id); push();
+    if (!teamWin || teamWin.isDestroyed() || !teamWin.isVisible()) finished(S(`${r.who || 'The AI team'} replied in your thread, {sir}.`));
+  } catch (e) {
+    teamLog?.got(lid, { state: 'none', why: e.message || 'No answer' });
+    showTeam(lid); jobs.fail(id, 'No answer'); push(); logErr('team follow-up: ' + e.message);
+  } finally {
+    teamBusy = false;
+  }
+}
+function buildFromThread(lid) {
+  if (!isDev() || !teamLog) return;
+  const item = teamLog.get(lid);
+  if (!item || item.state === 'wait') return;
+  const spec = teamLog.buildSpec(lid);
+  if (!spec) return;
+  if (!teamLog.followUp(lid, 'Build & test this change safely on a copy first.')) return;
+  showTeam(lid);
+  const label = item.who || 'Builder';
+  buildSkill(spec, false, {
+    onDone: r => {
+      if (r?.ok) {
+        teamLog.got(lid, { text: `Changes ready! ${r.plan.replace(/[.\s]*$/, '.')} Click "Restart now" in Alfred's chat to apply.`, who: label, state: 'ok' });
+      } else {
+        const why = r?.big ? `Too big for one auto-build: ${r.big}` : r?.busy ? 'Another build is already running.' : r?.stopped ? 'Build was stopped.' : 'Could not finish safely — nothing was changed.';
+        teamLog.got(lid, { state: r?.stopped ? 'stopped' : 'none', why, who: label });
+      }
+      showTeam(lid);
+    }
+  });
+}
 async function askTeam(who, q) {
   if (set.online === false) return answer('The online team is switched off in my settings, {sir}.');
   const prev = q ? null : reuseAsk(lastAsk); lastAsk = null; const ask = q || prev;
@@ -873,7 +931,7 @@ async function shareChat(r) {
 }
 // The window with everything that was sent to the team and what came back: core/teamlog.js, ui/team.*
 let teamT = 0, teamIn = false, teamSize = null, teamSetting = false; const teamName = () => set.teamName || 'online team';
-const showTeam = (open = null) => { if (!teamWin || teamWin.isDestroyed() || !teamLog) return; try { teamWin.webContents.send('team', { ...teamLog.view(teamName(), open), pin: !!teamWin.pinned }); } catch (e) { logErr('team window: ' + e.message); } };
+const showTeam = (open = null) => { if (!teamWin || teamWin.isDestroyed() || !teamLog) return; try { teamWin.webContents.send('team', { ...teamLog.view(teamName(), open), pin: !!teamWin.pinned, canBuild: !!buildHelper() && !building }); } catch (e) { logErr('team window: ' + e.message); } };
 /** self: it came by itself. Then it never takes the keyboard, and closes after two minutes when nobody touched it */
 function openTeam(open = null, self = false, opt = null) {
   if (busy || !teamLog) return; clearTimeout(teamT); const wantBox = opt?.box || null, wantPin = opt?.pin === true;
@@ -1070,13 +1128,15 @@ async function voiceRoom() {
   const free = await new Promise(ok => cp.execFile('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'], { windowsHide: true, timeout: 2500 }, (e, o) => ok(e ? null : parseInt(String(o), 10)))); if (!Number.isFinite(free)) return null;
   let ai = 0; if (set.model !== 'off') try { ai = 5200 - (await brain.onCard() || 0); } catch { ai = 0; } return free - ai - (ear?.child ? 0 : 1100); // 5200: the AI when it shares the card with the voice
 }
+let voiceMaxFit = 'big';
 function makeVoice() {
-  if (!humanOn() || busy) return oldVoice();
-  return new HUMAN.Human({ dir: humanDir(), backup: oldVoice, log: t => noteVoice(t), gone: () => {}, room: voiceRoom });
+  if (!humanOn() || busy || voiceMaxFit === 'none') return oldVoice();
+  return new HUMAN.Human({ dir: humanDir(), backup: oldVoice, log: t => noteVoice(t), gone: () => {}, room: voiceRoom, maxFit: voiceMaxFit, onStepDown: next => { voiceMaxFit = next; noteVoice(`auto voice step-down to: ${next}`); } });
 }
 function shareCard() { const on = humanOn(); if (!!brain.share !== on) { brain.share = on; warmT = 0; } }
 function useHuman(on) {
   if (on && !humanDir()) return S('The new voice is not on this PC, {sir}.');
+  if (on) voiceMaxFit = 'big';
   set.newVoice = !!on; saveSet(); mouth.end(); showSettings(); noteVoice(on ? 'the new voice is switched on' : 'the normal voice is back'); if (on) ear.free(); shareCard(); getReady(on ? 200 : 1500); return S(on ? 'This is my new voice, {sir}. I hope it is to your liking.' : 'My usual voice is back, {sir}.');
 }
 function makeMouth() {
@@ -1403,8 +1463,9 @@ async function dayRead(id) {
   const m = dayMails[id], put = text => { if (dayWin && !dayWin.isDestroyed()) dayWin.webContents.send('mailtext', { id, text }); }; if (!m) return; lastMail = m;
   try { const text = mail.text(m); if (!text) return put(`${m.subject}\n\nThere is no text in it that I can read.`); if (set.model === 'off' || !await brain.ready(set.model)) return put(`${m.subject}\n\n${text.slice(0, 600)}`); put(`${m.subject}, ${ago(m.at)}\n\n${await brain.digest(m, text, { style: 'short' }) || text.slice(0, 600)}`); } catch (e) { logErr('day email: ' + e.message); put('I could not read that one just now.'); }
 }
-function openMemories() { if (mem) { placeWin(mem, boxAt(mem.getBounds().width, mem.getBounds().height)); toFront(mem); return; } mem = new BrowserWindow({ ...boxAt(860, 560), minWidth: 420, minHeight: 420, backgroundColor: '#111317', title: "Alfred's memories", icon: img({ colour: 'white', back: true }), webPreferences: opts().webPreferences }); mem.setMenu(null); mem.loadFile(page('memory.html')); mem.once('ready-to-show', () => toFront(mem)); mem.on('closed', () => { mem = null; }); }
-function showMemories() { if (mem) mem.webContents.send('maybe', memory.waiting().filter(m => m.habit).map(m => ({ id: m.id, text: m.text }))); if (mem) mem.webContents.send('memories', memory.active.map(m => ({ id: m.id, text: m.text, dot: m.dot, strength: memory.strength(m), when: `${longDate(new Date(m.made))}${m.uses ? `, used ${m.uses === 1 ? 'once' : m.uses + ' times'}` : ''}` })).reverse()); }
+function openMemories() { if (mem) { placeWin(mem, boxAt(mem.getBounds().width, mem.getBounds().height)); toFront(mem); return; } const box = boxAt(940, 600); mem = new BrowserWindow(opts({ ...box, minWidth: 460, minHeight: 420, resizable: true, skipTaskbar: false, transparent: false, backgroundColor: '#111317', thickFrame: true, hasShadow: true, roundedCorners: true, title: "Alfred's memories", icon: img({ colour: 'white', back: true }) })); placeWin(mem, box); mem.setMenu(null); mem.loadFile(page('memory.html')); mem.once('ready-to-show', () => toFront(mem)); mem.on('closed', () => { mem = null; }); }
+const memCat = m => (m.of === 'butler' || /^butler'?s rule:/i.test(m.text)) ? 'Rules' : m.habit ? 'Habits' : 'Preferences';
+function showMemories() { if (mem) mem.webContents.send('maybe', memory.waiting().filter(m => m.habit).map(m => ({ id: m.id, text: m.text }))); if (mem) mem.webContents.send('memories', memory.active.map(m => ({ id: m.id, text: m.text, cat: memCat(m), uses: m.uses || 0, dot: m.dot, strength: memory.strength(m), when: `${longDate(new Date(m.made))}${m.uses ? `, mentioned ${m.uses === 1 ? 'once' : m.uses + ' times'}` : ''}` })).reverse()); }
 
 // ---------- settings and menu ----------
 function settingsState() {
@@ -1413,7 +1474,7 @@ function settingsState() {
   const ai = { found: team.detected(), custom: AIS.cleanCustom(set.aiCustom), enabled: AIS.cleanEnabled(set.aiEnabled), preferred: AIS.cleanPreferred(set.aiFirst) };
   return { musicAt: youtube() ? 'youtube' : 'spotify', size: set.size, look: set.look, decide: set.decide, notice: Object.fromEntries(Object.keys(HABITS.KINDS).map(k => [k, mayNotice(k)])), self: Object.fromEntries(['tidy', 'prepare', 'care', 'learn', 'character'].map(k => [k, !!self?.on(k)])), day: set.day, button: set.button, login: !!set.login, autoUpdate: !!set.autoUpdate, model, models, online: set.online, ai, aloud: set.aloud, talk: set.talk, orders: set.orders, walk: walk ? (walk.d.on ? String(walk.d.every) : 'off') : 'off', float: walk?.d.style || 'deep', study: set.study, away: set.away, journal: set.journal, learning: set.learning, sink: set.sink || null, sinkNow, sinks, buildersPC, devMode: isDev(), smart: models.includes(SMART), hasHuman: !!humanDir(), human: set.newVoice === true };
 }
-function openSettings() { if (cfg) { placeWin(cfg, boxAt(cfg.getBounds().width, cfg.getBounds().height)); toFront(cfg); return; } cfg = new BrowserWindow({ ...boxAt(760, 620), minWidth: 460, minHeight: 420, backgroundColor: '#111317', title: "Alfred's settings", icon: img({ colour: 'white', back: true }), webPreferences: opts().webPreferences }); cfg.setMenu(null); cfg.loadFile(page('settings.html')); cfg.once('ready-to-show', () => toFront(cfg)); cfg.on('closed', () => { cfg = null; }); freshSinks().then(showSettings).catch(() => {}); }
+function openSettings() { if (cfg) { placeWin(cfg, boxAt(cfg.getBounds().width, cfg.getBounds().height)); toFront(cfg); return; } const box = boxAt(760, 620); cfg = new BrowserWindow(opts({ ...box, minWidth: 460, minHeight: 420, resizable: true, skipTaskbar: false, transparent: false, backgroundColor: '#111317', thickFrame: true, hasShadow: true, roundedCorners: true, title: "Alfred's settings", icon: img({ colour: 'white', back: true }) })); placeWin(cfg, box); cfg.setMenu(null); cfg.loadFile(page('settings.html')); cfg.once('ready-to-show', () => toFront(cfg)); cfg.on('closed', () => { cfg = null; }); freshSinks().then(showSettings).catch(() => {}); }
 function showSettings() { if (cfg && !cfg.isDestroyed()) cfg.webContents.send('settings', SETTINGS.rows(settingsState())); }
 function applySetting(id, v) {
   if (id === 'size') setSize(v);
@@ -1622,11 +1683,12 @@ async function checkPC() {
 function menu() {
   if (!tray) return; const M = (label, click, x = {}) => ({ label, click, ...x });
   tray.setContextMenu(Menu.buildFromTemplate([
-    M(set.hid ? 'Bring Alfred back' : 'Call or hide Alfred', () => shown && !set.hid ? hide() : call()), { label: 'The circle', submenu: [['top', 'Always on top'], ['flow', 'Comes and goes'], ['hidden', 'Hidden']].map(([k, n]) => ({ label: n, type: 'radio', checked: placeNow() === k, click: () => setPlace(k) })) }, M('Open the chat', openChat), M('Open the big chat', () => bigChat(true)), M('Show memories', openMemories), { label: 'Private folders', submenu: [M('Keep a folder private\u2026', keepPrivate), ...(set.private || []).map(f => M('Search again: ' + path.basename(f), () => { set.private = set.private.filter(x => x !== f); saveSet(); }))] }, M('Open the list of things to teach him', () => { wishes.write(); shell.openPath(wishes.file); }), { type: 'separator' },
-    { label: 'Show me', submenu: [M('Thinking', () => { call(false); thinking(true); setTimeout(() => thinking(false), 9000); }), M('He needs an answer', () => { openChat(); ask('Shall I show you the memories, {sir}?', y => { if (y) openMemories(); return y ? 'Here they are, {sir}.' : 'As you wish, {sir}.'; }); }), M('News: an email', () => newsIn('mail', S('This is how an email looks, {sir}.'))), M('News: calendar', () => newsIn('clock', S('This is how a calendar change looks, {sir}.'))), M('A finished job', () => finished(S('This is how a finished job looks, {sir}.'))), M('Three jobs at once', demoJobs), M('Fly to the other monitor', async () => { if (!shown) { call(false); await pause(1200); } const t = await move(); if (t) words(t); }), M('First start / Setup wizard', () => openSetup(false))] },
-    M('My day', openDay), M(T('What the AI team said'), () => openTeam(null)),
+    M('Open chat', openChat),
+    M(set.hid ? 'Bring Alfred back' : 'Call or hide Alfred', () => shown && !set.hid ? hide() : call()),
     M('Settings', openSettings),
-    { type: 'separator' }, M('Stop everything', stopAll), M('Quit Alfred', () => app.quit())
+    { type: 'separator' },
+    M('Stop everything', stopAll),
+    M('Quit Alfred', () => app.quit())
   ]));
 }
 async function openSetup(isFirstRun = false) {
@@ -1715,9 +1777,9 @@ ipcMain.on('ui', (e, what, v) => {
   if (w === chat) { if (what === 'menu' && typeof v === 'string') return chatButton(v); if (chatBig && (what === 'height' || what === 'chatsize')) return; if (what === 'reporting') { reporting = v === true; return; } if (what === 'mic') { if (phase === 'on') { if (micOn) earStop(); } else if (phase === 'idle' || phase === 'skip') { micOn = true; earStart(); } return; } if (what === 'draft') { chat.webContents.send('draft', draftOf(v)); return; } if (what === 'report' && typeof v === 'string' && v.trim()) { reporting = false; sendReport(v); return; } if (what === 'ready') { chatReady = true; const c = CHATSIZE.clampSize(set.chatSize, spotAt().a); chatW = c.w; chatOpenH = c.h; chat.webContents.send('chatsize', { w: chatW, h: chatOpenH, maxW: c.maxW, maxH: c.maxH }); chat.webContents.send('old', { log: chatLog.slice(-40), choices: waitingChoices, sir: sir() }); desk(true); sizeChat(); chatMenu(); focusChat(); if (chatBig) chat.setAlwaysOnTop(false); } if (what === 'said' && typeof v === 'string') { byVoice = false; mouth.hush(); said(v.slice(0, 500)); } if (what === 'close') { mouth.hush(); closeChat(); } if (what === 'left') goneChat(); if (what === 'height' && Number.isFinite(v)) { chatH = v; sizeChat(); } if (what === 'chatsize' && v && typeof v === 'object') { const a = spotAt().a, c = CHATSIZE.clampSize({ w: v.w ?? chatW, h: v.openH ?? chatOpenH }, a); chatW = c.w; chatOpenH = c.h; if (Number.isFinite(v.h)) chatH = v.h; sizeChat(); if (v.save) { set.chatSize = { w: chatW, h: chatOpenH }; store.save('settings', set); } return; } if (what === 'tick') { const i = todo.open.find(x => x.id === +v); if (i) { const how = again.tick(i.id); todo.finish(i.id); talk.did(`${i.text} is back on the list`, () => todo.reopen(i.id)); if (how !== 'first') { alive(); if (how === 'odd') oddTick(i); return; } const nx = todo.today()[0]; answer(`Well done, {sir}.${nx ? ` ${nx.text} is next.` : ' The list is empty.'}`); alive(); } return; } if (what === 'untick') { todo.reopen(+v); alive(); return; } if (what === 'unremind') { reminders.remove(+v); reply(S('Undone, {sir}.')); return; } if (what === 'unremember' && /^w\d+$/.test(v)) { wishes.remove(+v.slice(1)); reply(S('Off the list, {sir}.')); return; } if (what === 'unremember') { memory.forget(+v); showMemories(); push(); reply(S('Forgotten, {sir}.')); } return; }
   if (w === earWin) { if (what === 'ready') earReady(); if (what === 'ear') earSays(v || {}); return; }
   if (w === peek || pinnedPeeks.has(w)) { if (what === 'ready') w.readyFor?.(); if (w === peek && what === 'peek' && v?.op === 'answer' && korean?.on) { byVoice = !!korean.loud; return void said(String(v.t).slice(0, 200)); } if (w === peek && what === 'peek' && v?.op === 'gone' && korean?.on) koreanSay(korean.finish()); if (what === 'peek' && v) { if (v.op === 'gone') w.close(); if (v.op === 'pin') { w.pinned = !!v.on; if (w === peek) peekPinned = w.pinned; if (w.pinned) { if (w === peek) clearTimeout(peekT); w.setAlwaysOnTop(true, 'floating'); w.moveTop(); } else { w.setAlwaysOnTop(false); if (w === peek) peekWait(12000); } } if (w === peek && v.op === 'in') peekIn = true; if (w === peek && v.op === 'out') { peekIn = false; peekWait(9000); } if (w === peek && v.op === 'use') peekWait(2e4); if (v.op === 'read' && Number.isInteger(v.id)) peekRead(v.id, w); if (v.op === 'range' && ['today', '7d', '30d'].includes(v.range)) refreshCalPeek(w, v.range); if (v.op === 'remove' && Number.isInteger(v.id)) removeCalPeek(w, v.id); } return; }
-  if (w === mem) { if (what === 'ready') showMemories(); if (what === 'maybe' && v && Number.isInteger(v.id)) { const m = memory.get(v.id); if (m?.status === 'waiting' && m.habit) { if (questions.cur && questions.cur.text.includes(m.text)) questions.cur = null; habitAnswer({ id: m.habit, kind: m.of, text: m.text }, v.yes === true); seen(); } } if (what === 'forget') { memory.forget(+v); showMemories(); push(); } if (what === 'toai') { const m = memory.get(+v); if (m && wishes.add(m.text, 'idea')?.item) { memory.forget(m.id); showMemories(); push(); } } return; }
+  if (w === mem) { if (what === 'ready') showMemories(); if (what === 'close') mem.close(); if (what === 'maybe' && v && Number.isInteger(v.id)) { const m = memory.get(v.id); if (m?.status === 'waiting' && m.habit) { if (questions.cur && questions.cur.text.includes(m.text)) questions.cur = null; habitAnswer({ id: m.habit, kind: m.of, text: m.text }, v.yes === true); seen(); } } if (what === 'forget') { memory.forget(+v); showMemories(); push(); } if (what === 'toai') { const m = memory.get(+v); if (m && wishes.add(m.text, 'idea')?.item) { memory.forget(m.id); showMemories(); push(); } } return; }
   if (w === dayWin) { if (what === 'ready') { showDay(); if (!dayWin.isVisible()) toFront(dayWin); dayMail(); } if (what === 'height' && Number.isFinite(v)) { const b = dayWin.getBounds(), a = screen.getDisplayMatching(b).workArea, h = Math.round(Math.max(300, Math.min(v, a.height - 20))); if (h !== b.height) { const y = dayWin.isVisible() ? b.y : a.y + (a.height - h) / 2; placeWin(dayWin, { ...b, height: h, y: Math.round(Math.max(a.y, Math.min(y, a.y + a.height - h))) }); } } if (what === 'close') dayWin.close(); if (what === 'mail' && Number.isInteger(v)) dayRead(v); return; }
-  if (w === teamWin) { if (what === 'ready') w.readyFor?.(); if (what === 'close') w.close(); if (what === 'team' && v) { if (v.op === 'pin') { w.pinned = !!v.on; w.byItself = false; clearTimeout(teamT); w.setAlwaysOnTop(w.pinned, 'floating'); } if (v.op === 'use') { w.byItself = false; clearTimeout(teamT); } if (v.op === 'in') teamIn = true; if (v.op === 'out') teamIn = false; } return; }
+  if (w === teamWin) { if (what === 'ready') w.readyFor?.(); if (what === 'close') w.close(); if (what === 'team' && v) { if (v.op === 'pin') { w.pinned = !!v.on; w.byItself = false; clearTimeout(teamT); w.setAlwaysOnTop(w.pinned, 'floating'); } if (v.op === 'use') { w.byItself = false; clearTimeout(teamT); } if (v.op === 'in') teamIn = true; if (v.op === 'out') teamIn = false; if (v.op === 'reply' && Number.isInteger(v.id) && typeof v.text === 'string') { w.byItself = false; clearTimeout(teamT); followUpTeam(v.id, v.text.trim()); } if (v.op === 'severity' && Number.isInteger(v.id) && typeof v.sev === 'string') { if (teamLog?.setSeverity(v.id, v.sev)) showTeam(v.id); } if (v.op === 'build' && Number.isInteger(v.id)) { w.byItself = false; clearTimeout(teamT); buildFromThread(v.id); } if (v.op === 'delete' && Number.isInteger(v.id)) { if (teamLog?.remove(v.id)) showTeam(); } } return; }
   if (w === bugsWin) { if (what === 'ready') w.readyFor?.(); if (what === 'close') w.close(); if (what === 'bugs') bugsAction(v); return; }
   if (w === setupWin) { if (what === 'ready') w.readyFor?.(); if (what === 'close') w.close(); if (what === 'setup') setupAction(v).catch(e => logErr('setup: ' + e.message)); return; }
   if (w === cfg) { if (what === 'ready') showSettings(); if (what === 'close') cfg.close(); if (what === 'set' && v && typeof v === 'object' && SETTINGS.check(v.id, v.value, settingsState())) applySetting(v.id, v.value); return; }

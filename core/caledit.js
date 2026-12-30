@@ -1282,4 +1282,4 @@ function change(file, target, opts = {}) {
   });
 }
 
-module.exports = { ask, find, remove, change, resolveTo };
+module.exports = { ask, find, remove, change, resolveTo, matchTitleScore };

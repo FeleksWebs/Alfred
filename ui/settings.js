@@ -201,6 +201,8 @@ qc.onclick = () => {
   query = ''; qInput.value = ''; sb.classList.remove('has');
   render(); qInput.focus();
 };
+const closeBtn = document.getElementById('x');
+if (closeBtn) closeBtn.onclick = () => alfred.send('close');
 
 alfred.on('settings', groups => {
   allGroups = Array.isArray(groups) ? groups : [];

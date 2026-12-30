@@ -50,6 +50,49 @@ const send = v => { log.querySelectorAll('.q').forEach(e => e.remove()); open(tr
 const choices = l => { const d = el(l.length === 2 && l[0] === 'Yes' && l[1] === 'No' ? 'q yn' : 'q'); for (const t of l) { const b = document.createElement('button'); b.textContent = t; if (t === 'Skip') b.className = 'sk'; b.onclick = () => send(t); d.append(b); } put(d); };
 const wait = ms => { const m = Math.round(ms / 6e4), s = Math.ceil(ms / 1e3); return s < 60 ? `in ${s} second${s === 1 ? '' : 's'}` : m < 60 ? `in ${m} minute${m === 1 ? '' : 's'}` : null; };
 function card(c) {
+  if (c.type === 'update') {
+    const wrap = el('uc');
+    const hd = el('uch'), ttl = document.createElement('b'); ttl.textContent = 'Update Ready';
+    hd.append(ttl);
+    if (c.version) { const vp = document.createElement('span'); vp.className = 'ucv'; vp.textContent = c.version; hd.append(vp); }
+    const eta = document.createElement('span'); eta.className = 'uce'; eta.textContent = (c.eta || '~4 sec') + ' restart';
+    hd.append(eta);
+    const body = el('ucb');
+    const items = Array.isArray(c.items) ? c.items : [];
+    const details = [];
+    for (const it of items) {
+      const row = el('uci');
+      const tg = document.createElement('span'); tg.className = 'uct ' + (it.tag || 'NEW'); tg.textContent = it.tag || 'NEW';
+      const tx = el('ucx'), main = el('ucm', it.title || '');
+      tx.append(main);
+      if (it.detail) {
+        const det = el('ucd', it.detail); det.hidden = true;
+        details.push(det); tx.append(det);
+      }
+      row.append(tg, tx);
+      body.append(row);
+    }
+    if (details.length) {
+      let openDet = false;
+      const tog = document.createElement('button'); tog.type = 'button'; tog.className = 'uctog'; tog.textContent = 'Show details';
+      tog.onclick = () => {
+        openDet = !openDet;
+        for (const d of details) d.hidden = !openDet;
+        tog.textContent = openDet ? 'Hide details' : 'Show details';
+        down();
+      };
+      body.append(tog);
+    }
+    const ft = el('ucf');
+    const goBtn = document.createElement('button'); goBtn.type = 'button'; goBtn.className = 'pri'; goBtn.textContent = 'Restart now';
+    const noBtn = document.createElement('button'); noBtn.type = 'button'; noBtn.textContent = 'Later';
+    goBtn.onclick = () => { ft.remove(); send('Yes'); };
+    noBtn.onclick = () => { ft.remove(); send('No'); };
+    ft.append(goBtn, noBtn);
+    wrap.append(hd, body, ft);
+    put(wrap);
+    return;
+  }
   if (c.type === 'list') { if (!c.items.length) return; if (desk && c.items.every(i => desk.list.some(x => x.id === i.id))) { fold(false); return; } const d = el('cd ls'); for (const i of c.items) { const l = document.createElement('label'), k = document.createElement('input'), s = document.createElement('span'); k.type = 'checkbox'; k.dataset.id = i.id; s.textContent = i.text; k.onchange = () => { if (k.checked) { k.disabled = true; alfred.send('tick', i.id); } }; l.append(k, s); d.append(l); } put(d); return; }
   const d = el('cd'); d.innerHTML = '<canvas></canvas><div><b></b><small></small></div><button>Undo</button>'; d.querySelector('b').textContent = c.text; d.querySelector('button').onclick = () => { cards = cards.filter(x => x.d !== d); d.remove(); alfred.send('unremind', c.id); }; put(d); cards.push({ ...c, d }); clocks();
 }
@@ -207,7 +250,7 @@ const PLACES = { top: 'always on top', flow: 'comes and goes', hidden: 'hidden' 
 $('pl').onclick = () => place({ flow: 'top', top: 'hidden', hidden: 'flow' }[info.place] || 'top'); mn.querySelectorAll('[data-pl]').forEach(b => { b.onclick = () => place(b.dataset.pl); });
 const menuOn = on => { if (sub) subs(sub); pn.classList.toggle('mo', on); mn.hidden = !on; $('mb').setAttribute('aria-expanded', on); if (on) open(true); };
 $('mb').onclick = () => menuOn(mn.hidden); $('fs').onclick = () => go(bigOn ? 'small' : 'big'); $('bi').onclick = () => go('bugs');
-mn.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { if (b.dataset.k === 'quit' && !b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Really quit?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Quit'; }, 4000); return; } go(b.dataset.k); }; }); mn.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => subs(b.dataset.s); });
+mn.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { if (b.dataset.k === 'quit' && !b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Really quit?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Quit Alfred'; }, 4000); return; } go(b.dataset.k); }; }); mn.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => subs(b.dataset.s); });
 alfred.on('menu', o => { info = o; const n = PLACES[o.place]; $('pl').dataset.p = o.place; $('pl').title = `The circle: ${n}. Click to change.`; $('pl').setAttribute('aria-label', `The circle: ${n}`); mn.querySelectorAll('[data-pl]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pl === o.place)); if (sub === 'keep') { sub = ''; subs('keep'); } const bi = $('bi'); if (bi) { bi.hidden = !o.dev; const bd = bi.querySelector('i'); if (bd) { const c = Number(o.bugsNew) || 0; bd.hidden = c <= 0; bd.textContent = c > 9 ? '9+' : String(c); } } });
 alfred.on('big', on => { if (on === bigOn) return; bigOn = on; expAnim = null; pn.classList.toggle('big', on); $('fs').setAttribute('aria-label', on ? 'Small chat' : 'Big chat'); $('fs').title = on ? 'Small chat' : 'Big chat'; if (on) { pn.classList.add('open'); pn.style.height = ''; } else if (pn.classList.contains('open')) { pn.style.height = openH + 'px'; sendSize(openW, openH + PAD, openH, false); } menuOn(false); down(); clocks(); });
 $('up').onclick = () => open(!$('pn').classList.contains('open')); $('cl').onclick = () => alfred.send('close');

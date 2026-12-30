@@ -18,7 +18,13 @@ const W = [
   ['appointment', '(?:a )?point m[ae]nt|appoint m[ie]nt'], ['meeting', '(?:meat|meet) (?:in|ing)'], ['schedule', 'shed (?:you|u) (?:all|will)|sketch all|sked you all'], ['haircut', 'hair cat|here cut|hair cot'], ['dentist', 'dent is(?:t)?|ten test'], ['plumber', 'plum bear|plum her'], ['dinner', 'thinner'], ['visit', 'vis it']
 ].map(([w, x]) => [w, new RegExp(`(?<![\\w'-])(?:${x})(?![\\w'-])`, 'gi')]);
 /** The days, right away: nobody has a "thirst day" */
-const days = t => t.replace(/\b(to|you|yourself|can|and) this appear\b/gi, '$1 disappear').replace(/\b(?:twos|choose|chews|two's|juice) ?day\b/gi, 'Tuesday').replace(/\b(?:thirst|first(?=day)) ?day\b/gi, 'Thursday').replace(/\b(?:fry|fly) ?day\b/gi, 'Friday').replace(/\b(?:wends|when's|wins) ?day\b/gi, 'Wednesday').replace(/\b(?:satire|sat her) day\b/gi, 'Saturday').replace(/\bmoan day\b/gi, 'Monday').replace(/\bto marrow\b/gi, 'tomorrow').replace(/\b(on|to|in|into) (my|the) (?:colander|call under|calender|call ender)\b/gi, '$1 $2 calendar');
+const days = t => {
+  let s = t.replace(/\b(to|you|yourself|can|and) this appear\b/gi, '$1 disappear').replace(/\b(?:twos|choose|chews|two's|juice) ?day\b/gi, 'Tuesday').replace(/\b(?:thirst|first(?=day)) ?day\b/gi, 'Thursday').replace(/\b(?:fry|fly) ?day\b/gi, 'Friday').replace(/\b(?:wends|when's|wins) ?day\b/gi, 'Wednesday').replace(/\b(?:satire|sat her) day\b/gi, 'Saturday').replace(/\bmoan day\b/gi, 'Monday').replace(/\bto marrow\b/gi, 'tomorrow').replace(/\b(on|to|in|into) (my|the) (?:colander|call under|calender|call ender)\b/gi, '$1 $2 calendar');
+  if (!/\b(?:file|files|folder|folders|pdf|zip|app|apps|program|model|update|video|song|music|game|photo|image|document|installer|drive)\b/i.test(s)) {
+    s = s.replace(/\bdownload(?=\s+(?:today|tomorrow|yesterday|(?:on\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)/gi, 'delete');
+  }
+  return s;
+};
 /** "show me show me the ..." and "the fade one, no wait, the sand one" */
 function straight(t) {
   let s = t.replace(/^((?:[\w']+ ){1,3})\1+/i, '$1'); const m = s.match(/^(.*?\b(?:the|my|that|a|this|it|in|with|about|on)\b.*?),? (?:no|sorry|i mean|actually)(?:,? (?:no|wait|sorry|i mean))*,? ((?:the|my|that|a|this)\b.*)$/i);

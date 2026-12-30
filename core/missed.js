@@ -1,13 +1,14 @@
 'use strict';
 // Sentences that nothing else understood, from his own list of what he missed. Only asked at the very end, so nothing that works already changes.
 const { yesNo } = require('./answers');
+const { cutRestart } = require('./listen');
 const LIST = "(?:(?:on|in|from|off|of) )?(?:(?:the|my|your) )?(?:to[- ]?do(?:s| list)?|task list|list)", THING = '(?:things?|items?|jobs?|tasks?|ones|stuff|to-?dos?)', DONE = '(?:ticked(?: off)?|finished|completed|crossed(?: off| out)?|done)';
-const LEAD = /^(?:(?:hey|okay|ok|so|and|now|please|alfred|well|um|uh|also|sorry|do you know|can you tell me|tell me|(?:can|could|would|will|do) you|i want you to|just) )+/;
-const tidy = t => String(t || '').toLowerCase().replace(/[\u2019]/g, "'").replace(/[.!?,]+(?=\s|$)/g, '').replace(/\s+/g, ' ').trim().replace(LEAD, '').replace(/ (?:please|alfred|for me|sir|now)$/, '');
+const LEAD = /^(?:(?:hey|okay|ok|so|and|now|please|alfred|well|um|uh|also|sorry|actually|wait|i mean|i meant|do you know|can you tell me|tell me|(?:can|could|would|will|do) you|i want you to|just) )+/;
+const tidy = t => cutRestart(String(t || '')).toLowerCase().replace(/[\u2019]/g, "'").replace(/[.!?,]+(?=\s|$)/g, '').replace(/\s+/g, ' ').trim().replace(LEAD, '').replace(/ (?:please|alfred|for me|sir|now)$/, '');
 const TICK = new RegExp(`^(?:tick|cross|check|mark) (?:off )?(?:everything|every ${THING}|(?:them )?all(?: (?:of )?(?:it|them|those|these|(?:the |my |those )?${THING}))?)(?: that's| that is)?(?: off)?(?: ${LIST})?(?: off| as (?:done|finished|completed))?$`);
 const SWEEP = new RegExp(`^(?:remove|delete|clear|take|get rid of|clean up|tidy up|wipe) (?:off |away |out )?(?:all )?(?:of )?(?:the |my |those |these )?(?:already )?${DONE}(?: ${LIST})?(?: ${THING})?(?: ${LIST})?(?: (?:that )?(?:we|i)(?:'ve| have)? (?:already )?(?:finished|done|did|completed|ticked(?: off)?))?$`);
 const OPEN = /^(?:what|which)(?: (?:other|kind of|sort of|all the|of my))? ?(?:programs?|programmes?|apps?|applications?)?(?: all)? (?:can|do|could) you (?:open|start|launch|know(?: how to open)?)(?: on (?:my|this) (?:pc|computer))?$/;
-const TV = '(?:the |my )?(?:tv|telly|television)(?: (?:monitor|screen))?', WHERE = new RegExp(`^(?:(?:which|what)(?: one)?(?: (?:of )?(?:my |the |these |those )?(?:monitors?|screens?|displays?))?(?: number)? is ${TV}|where is ${TV}|where's ${TV})$`), GO = new RegExp(`^(?:go|move|come|jump|switch|hop|fly)(?: over)? (?:to|on|onto) ${TV}$`);
+const TV = '(?:the |my )?(?:tv|telly|television)(?: (?:monitor|screen))?', WHERE = new RegExp(`^(?:(?:which|what)(?: one)?(?: (?:of )?(?:my |the |these |those )?(?:monitors?|screens?|displays?))?(?: number)? is ${TV}|where is ${TV}|where's ${TV}|where ${TV} is)$`), GO = new RegExp(`^(?:go|move|come|jump|switch|hop|fly)(?: over| back)? (?:to|on|onto) ${TV}$`);
 const MEAN = /^what (?:do|did) you mean(?: by (?:that|it|this))?$|^i (?:do not|don't|didn't) (?:understand|get) (?:you|what you (?:mean|said|just said))$/, NUMBERS = /^(?:show|see)(?: me)?(?: the| my)? (?:molotov|monito|moniter|monitors?'?s?|minotaur|monster|monitory|monetary|monica|mentor|monica's) numbers?(?: again)?$/;
 const and = l => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`, cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 /** Which of these sentences it is, or null */

@@ -1,6 +1,6 @@
 {
   "name": "alfred-desk-buddy",
-  "version": "0.59.28",
+  "version": "0.59.35",
   "description": "Alfred, a private desktop assistant that works offline.",
   "main": "boot.js",
   "scripts": {

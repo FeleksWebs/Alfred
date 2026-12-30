@@ -44,6 +44,7 @@ class Talk {
     const L = require('./lost'), lost = this.lost ||= new L.Lost(() => +this.now()), asked = /\?\s*$/.test(this.lastSay?.() || ''), near = !asked && this.lastCmd && +this.now() - this.lastCmd.at < 18e4 ? this.lastCmd.t : null;
     if (near && lost.wrong(raw)) { if (near) this.trust?.no(near); this.lastCmd = null; const u = this.undos.at(-1), can = near && u?.fn && +this.now() - u.at < 18e4; this.pending = x => { this.pending = null; return /^undo\b/i.test(x) || cancels(x) ? null : { ...this.hear(x) }; }; return { say: this.s(lost.line(near ? 'wrong' : 'wrong0', { cmd: near })), choices: can ? ['Undo that'] : undefined }; }
     { const c = L.again(raw, near); if (c) raw = c; }
+    if (!this.pending && !this.inWays && !this.half && !this.multi) { const cr = LISTEN.cutRestart(String(raw)); if (cr && cr !== raw) raw = cr; }
     if (this.mail && this.mailStyle && !this.pending && !this.inWays && !this.half && !this.multi) { const ms = require('./mailstyle').ask(String(raw), !!(this.mailAt && this.now() - this.mailAt < 6e5)); if (ms) return this.handleMailStyle(ms); }
     { const G = require('./gist'), g = G.find(raw), m = g?.off ? null : g?.fixed ? (g.text ? G.parts(g.text) : null) : G.parts(raw) || (g?.text ? G.parts(g.text) : null); if (m) { this.multi = true; let r; try { r = this.hear(m[0]); } finally { this.multi = false; } if (!r.unknown) { lost.good(); const rest = [...[].concat(r.after || []), ...m.slice(1)]; return { ...r, after: rest.length > 1 ? rest : rest[0] }; } this.pending = null; } }
     const G = require('./gist'), g = G.find(raw), l = []; if (g?.off) return { say: this.s('Very good, {sir}. I shall leave that.') };
@@ -321,7 +322,51 @@ class Talk {
   calEdit(t, q) {
     const now = this.now(), r = CALE.ask(t, now); if (!r) return null; const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()), from = r.when?.day && r.when.day < day0 ? r.when.day : day0, to = new Date(from.getFullYear() + 1, from.getMonth() + 2, from.getDate());
     const f = CALE.find(r, this.calendar.between(from, to), now), tell = e => CALW.describe(e, now), stop = x => yesNo(x) === false || /^(?:never ?mind|forget it|cancel|stop|none)\b/i.test(x.trim()), bye = { say: 'As you wish, {sir}. Your calendar stays as it is.' };
-    if (!f) { const u = this.reminders && this.unremind(t, q); return u || (r.when || /\b(?:calendar|diary|agenda|appointments?|events?|meetings?)\b/i.test(t) ? { say: `I do not see ${r.name ? `\u201c${r.name}\u201d` : 'anything'} in your calendar${r.when?.day ? ' that day' : ''}, {sir}.` } : null); }
+    if (!f) {
+      const u = this.reminders && this.unremind(t, q);
+      if (u) return u;
+      if (r.op === 'remove' && this.reminders) {
+        const dayStr = r.when?.day ? r.when.day.toDateString() : null;
+        const rHits = this.reminders.list().filter(i => {
+          if (i.kind === 'timer') return false;
+          if (dayStr) {
+            const d = new Date(i.at + (i.repeat?.early || 0) * 6e4);
+            const onDay = i.repeat ? REP.on(i.repeat, r.when.day) : d.toDateString() === dayStr;
+            if (!onDay) return false;
+          }
+          if (r.name) return CALE.matchTitleScore(r.name, i.text) > 0;
+          return !!(r.all && dayStr);
+        });
+        if (rHits.length) {
+          const dropRem = item => {
+            const snap = JSON.parse(JSON.stringify(item));
+            const label = this.line(item);
+            this.pending = x => {
+              const a = yesNo(x);
+              if (a === false || /^(?:never ?mind|forget it|cancel|stop|none)\b/i.test(x.trim())) return { say: 'As you wish, {sir}. I shall keep it.' };
+              if (a !== true) return null;
+              this.reminders.remove(item.id);
+              this.did('the reminder is back', () => { this.reminders.d.items.push(snap); this.reminders.save(); });
+              return { say: `Removed, {sir}: ${label}.`, act: 'changed' };
+            };
+            return { say: `${label}. Shall I delete that reminder, {sir}?`, choices: ['Yes', 'No'] };
+          };
+          if (rHits.length === 1) return dropRem(rHits[0]);
+          const opts = rHits.slice(0, 5);
+          this.pending = x => {
+            if (yesNo(x) === false || /^(?:never ?mind|forget it|cancel|stop|none)\b/i.test(x.trim())) return { say: 'As you wish, {sir}. I shall keep them.' };
+            const y = x.toLowerCase().replace(/[.!?]+$/, '').trim();
+            const W = [['first', 'one', '1'], ['second', 'two', '2'], ['third', 'three', '3'], ['fourth', 'four', '4'], ['fifth', 'five', '5']];
+            const idx = W.findIndex(g => g.includes(y.replace(/^(?:the |number |no )+/, '').replace(/ one$/, '')));
+            if (opts[idx]) return dropRem(opts[idx]);
+            const byTxt = opts.filter(i => y.length > 2 && this.line(i).toLowerCase().includes(y));
+            return byTxt.length === 1 ? dropRem(byTxt[0]) : null;
+          };
+          return { say: `I see ${rHits.length} reminders like that, {sir}. Which one shall I delete? ${opts.map((i, k) => `${k + 1}: ${this.line(i)}`).join('. ')}.`, choices: opts.map((_, k) => 'Number ' + (k + 1)) };
+        }
+      }
+      return r.when || /\b(?:calendar|diary|agenda|appointments?|events?|meetings?)\b/i.test(t) ? { say: `I do not see ${r.name ? `\u201c${r.name}\u201d` : 'anything'} in your calendar${r.when?.day ? ' that day' : ''}, {sir}.` } : null;
+    }
     const wait = (text, choices, next) => { this.pending = x => stop(x) ? bye : next(x); return { say: text, choices }; };
     const run = (l, only) => {
       const go = (say, extra) => wait(say, ['Yes', 'No'], x => { if (yesNo(x) !== true) return null; const z = this.editEvent(r.op, l, { only, ...extra }); if (z.undo) this.did('your calendar is as it was', z.undo); return { say: z.say, act: 'changed' }; });

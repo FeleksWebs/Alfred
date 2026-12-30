@@ -1,9 +1,45 @@
 'use strict';
 // The first look at a sentence, before any rule: spaces, dots, "okay" at the start, and "don't ...", which must never do the thing itself.
 const OKAY = /^(?:ok(?:ay)?|alright|all right|right|great|good|perfect|cool|nice|yeah|yep|yes|thanks|thank you)(?:,\s*|\.\s+|\s+)(?=(?:(?:now|then|so|and|please|alfred),?\s+)*(?:(?:can|could|would|will) you\b|(?:please )?(?:remind|set|add|put|make|create|start|open|close|show|move|change|delete|remove|cancel|take|cross|tick|mark|buy|schedule|book|remember|note|write|play|pause|turn|summari[sz]e|read|check|stop|every|tell|send|find|hide|go|launch|give|update|switch|let's make|from now on|what|when|which|how|is|are|do i|have i)\b)\s*\S)/i;
+const RESTART_SEP = /\s*(?:\.{3,}|\u2026)+\s*/;
+const RESTART_CORR = /^(?:(?:actually|sorry|no|nope|wait|never ?mind|i mean|i meant|scratch that|forget that)[,.]?\s+)+/i;
+const RESTART_Q = /^(?:do you know|can you|could you|would you|will you|do i have|have i got|is there|are there|which|what|where|when|who|how|tell me|show me)\b/i;
+const RESTART_SELF = /^(?:do you know|can you|could you|would you|will you|do i have|have i got|is there|are there)\b/i;
+const RESTART_CORR_ACT = /^(?:tell|show|read|check|find|move|go|switch|open|close|put|add|set|remind|delete|remove|cancel|stop|never ?mind|forget|stay|leave)\b/i;
+const RESTART_DANGLING = /\b(?:the|a|an|my|your|his|her|our|their|this|that|these|those|to|on|in|at|of|for|from|with|into|onto|over|about|and|or|but|is|are|was|were)$/i;
+const RESTART_REPORT = /\b(?:said|asked|told me|wrote|texted|replied|whispered|shouted|wondered|joked|meant|reads?|says?)$/i;
+const RESTART_NEG = /\b(?:don't|do not|dont|never)\b/i;
+/** Drops an abandoned half-sentence before "..." when speech restarts with a new question or correction. Linear-time. */
+function cutRestart(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 400 || /["\u201c\n]/.test(s) || !/(?:\.{3,}|\u2026)/.test(s)) return s;
+  const parts = s.split(RESTART_SEP).map(x => x.trim()).filter(Boolean);
+  if (parts.length < 2) return s;
+  for (let i = parts.length - 1; i >= 1; i--) {
+    const head = parts[i - 1], tail = parts.slice(i).join(' ');
+    if (!head || !tail || RESTART_REPORT.test(head)) continue;
+    const words = tail.split(/\s+/);
+    if (words.length < 2) continue;
+    const corr = RESTART_CORR.exec(tail);
+    const afterCorr = corr ? tail.slice(corr[0].length).trim() : tail;
+    if (corr) {
+      if (RESTART_Q.test(afterCorr)) return afterCorr;
+      if (!RESTART_NEG.test(head) && RESTART_CORR_ACT.test(afterCorr)) return afterCorr;
+      if (/^(?:never ?mind|forget (?:it|that)|stop|cancel|don't|do not)\b/i.test(tail)) return tail;
+      continue;
+    }
+    if (RESTART_NEG.test(head)) {
+      if (RESTART_SELF.test(tail)) return tail;
+      continue;
+    }
+    if (RESTART_SELF.test(tail) || (RESTART_DANGLING.test(head) && RESTART_Q.test(tail))) return tail;
+  }
+  return s;
+}
 /** idle: nothing is waiting for a yes or a no */
 function clean(raw, idle = true) {
   let t = String(raw).replace(/[\u2019\u2018]/g, "'").replace(/\s+/g, ' ').trim().replace(/(?:\.[.\u2026 ]*[.\u2026]|\u2026)$/, '').trim().replace(/\s+([,.;!?])/g, '$1');
+  if (idle) t = cutRestart(t);
   if (idle && t.split(' ').length > 2) t = t.replace(OKAY, '').replace(/^(?:ok|okay|alright)[,.]?\s+(?!(?:thanks?|thank you|stop|quiet|bye|goodbye|good ?night|never ?mind|that|leave|forget|alfred|google|corral)\b)(?=\S+\s+\S)/i, '');
   if (idle) t = t.replace(/(?<!\b(?:mr|mrs|ms|dr|st|vs|etc|[a-z]\.[a-z]))\.$/i, '').replace(/(^|\s)i(?=\s|'(?:m|ve|d|ll)\b)/g, '$1I');
   if (/^(?:(?:hey |ok |okay )?alfred,? |please |um,? |so )*(?:can|could|would|will) you\b/i.test(t)) t = t.replace(/\?+$/, '');
@@ -22,4 +58,4 @@ function not(t, known = () => false) {
   if (!WHAT.test(p[0]) && !known(first.replace(/[.!?]+$/, '').trim())) return null; // "don't open emails from strangers" is talk
   return { rest: new RegExp(`^(?:please )?(?:${DO}|remind|delete|remove|cancel|show|tell|give|remember|go|stop|find|read)\\b`, 'i').test(rest) ? rest : '' };
 }
-module.exports = { clean: (t, idle) => days(clean(t, idle)), not };
+module.exports = { clean: (t, idle) => days(clean(t, idle)), not, cutRestart };
