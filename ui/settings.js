@@ -1,7 +1,51 @@
 'use strict';
 const list = document.getElementById('list');
+const tabs = document.getElementById('tabs');
+const qInput = document.getElementById('q');
+const sb = document.getElementById('sb');
+const qc = document.getElementById('qc');
 
-function draw(groups) {
+const SHORT_TAB = {
+  'What he may notice': 'Notice',
+  'What he does by himself': 'On his own',
+  'For the builders': 'Developer'
+};
+
+let allGroups = [], activeGroup = '', query = '';
+
+function tabLabel(name) { return SHORT_TAB[name] || name; }
+
+function drawTabs() {
+  tabs.replaceChildren();
+  const q = query.trim().toLowerCase();
+  for (const g of allGroups) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tab';
+    b.setAttribute('role', 'tab');
+    const selected = !q && g.group === activeGroup;
+    b.setAttribute('aria-selected', String(selected));
+    const lbl = document.createElement('span');
+    lbl.textContent = tabLabel(g.group);
+    const cnt = document.createElement('span');
+    cnt.className = 'cnt';
+    cnt.textContent = String((g.items || []).length);
+    b.append(lbl, cnt);
+    b.onclick = () => {
+      activeGroup = g.group;
+      if (query) { query = ''; qInput.value = ''; sb.classList.remove('has'); }
+      render();
+      list.scrollTop = 0;
+    };
+    tabs.append(b);
+  }
+}
+
+function render() {
+  if (!allGroups.length) { tabs.replaceChildren(); list.replaceChildren(); return; }
+  if (!allGroups.some(g => g.group === activeGroup)) activeGroup = allGroups[0].group;
+  drawTabs();
+
   const top = list.scrollTop;
   const active = document.activeElement;
   const focusKey = active && list.contains(active) ? active.dataset.k : null;
@@ -11,14 +55,35 @@ function draw(groups) {
   const nodes = [];
   let seq = 0;
 
-  for (const g of groups || []) {
+  const q = query.trim().toLowerCase();
+  const shown = q
+    ? allGroups
+        .map(g => ({
+          group: g.group,
+          items: (g.items || []).filter(i =>
+            `${g.group} ${tabLabel(g.group)} ${i.name} ${i.help}`.toLowerCase().includes(q)
+          )
+        }))
+        .filter(g => g.items.length > 0)
+    : allGroups.filter(g => g.group === activeGroup);
+
+  if (!shown.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = `No settings match \u201c${query.trim()}\u201d.`;
+    list.replaceChildren(p);
+    return;
+  }
+
+  for (const g of shown) {
     const sec = document.createElement('section');
     const h2 = document.createElement('h2');
     const hid = 'g-' + (++seq);
     h2.id = hid;
     h2.textContent = g.group;
     sec.setAttribute('aria-labelledby', hid);
-    sec.append(h2);
+    const card = document.createElement('div');
+    card.className = 'card';
 
     for (const item of g.items || []) {
       const row = document.createElement('div');
@@ -113,8 +178,9 @@ function draw(groups) {
       }
 
       row.append(meta, ctrl);
-      sec.append(row);
+      card.append(row);
     }
+    sec.append(h2, card);
     nodes.push(sec);
   }
 
@@ -125,11 +191,27 @@ function draw(groups) {
   list.scrollTop = top;
 }
 
-alfred.on('settings', draw);
+qInput.oninput = () => {
+  query = qInput.value;
+  sb.classList.toggle('has', !!query.trim());
+  render();
+  list.scrollTop = 0;
+};
+qc.onclick = () => {
+  query = ''; qInput.value = ''; sb.classList.remove('has');
+  render(); qInput.focus();
+};
+
+alfred.on('settings', groups => {
+  allGroups = Array.isArray(groups) ? groups : [];
+  render();
+});
+
 addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     e.preventDefault();
-    alfred.send('close');
+    if (query) { query = ''; qInput.value = ''; sb.classList.remove('has'); render(); }
+    else alfred.send('close');
   }
 });
 Promise.all([400, 500].map(w => document.fonts.load(w + ' 16px Figtree'))).catch(() => {}).then(() => alfred.send('ready'));

@@ -3,9 +3,13 @@
 // It sends the sound in parts that follow each other without a hole, so he starts early. When anything goes wrong, the normal voice says the sentence.
 const { EventEmitter } = require('events'), fs = require('fs'), path = require('path'), { spawn, execFile } = require('child_process');
 const RATE = 24000, PORT = 11439;
-const MODEL = ['Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf', 'mmproj-Qwen3-TTS-12Hz-1.7B-Base-bf16.gguf'], EXE = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
-/** The folder with the program, the models and the sample to copy, or null */
-const find = dirs => dirs.find(d => d && [path.join('program', EXE), path.join('models', MODEL[0]), path.join('models', MODEL[1]), 'butler.wav', 'butler.txt'].every(f => fs.existsSync(path.join(d, f)))) || null;
+// Two sizes of the same voice. need: free graphics memory in MB, measured on a 10 GB card
+const names = n => [`Qwen3-TTS-12Hz-${n}-Base-Q4_K_M.gguf`, `mmproj-Qwen3-TTS-12Hz-${n}-Base-bf16.gguf`], SIZES = { big: { files: names('1.7B'), need: 3500 }, small: { files: names('0.6B'), need: 2650 } }, MODEL = SIZES.big.files, EXE = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
+const hasFiles = (d, files) => files.every(f => fs.existsSync(path.join(d, 'models', f)));
+/** The folder with the program, at least one voice model, and the sample to copy, or null */
+const find = dirs => dirs.find(d => d && [path.join('program', EXE), 'butler.wav', 'butler.txt'].every(f => fs.existsSync(path.join(d, f))) && (hasFiles(d, SIZES.big.files) || hasFiles(d, SIZES.small.files))) || null;
+/** Which size fits -> 'big' | 'small' | 'none'. free: MB, or null when nobody knows */
+const fits = (free, hasSmall = true, hasBig = true) => { const unk = free === null || free === undefined || Number.isNaN(free); return hasBig && (unk || free >= SIZES.big.need) ? 'big' : hasSmall && (unk || free >= SIZES.small.need) ? 'small' : 'none'; };
 /** Longer than this cannot be the sentence any more */
 const most = text => text.length * .1 + 1.5;
 const rms = (x, a, b) => { let s = 0; for (let i = a; i < b; i++) s += x[i] * x[i]; return Math.sqrt(s / Math.max(1, b - a)); };
@@ -17,12 +21,12 @@ function shape(x, k, a = true, b = true) {
 const loud = x => { let s = 0, n = 0; for (const v of x) if (Math.abs(v) > .01) { s += v * v; n++; } return n ? Math.min(6, .1 / Math.sqrt(s / n)) : 1; };
 class Human extends EventEmitter {
   /** backup() makes the normal voice program; gone() is called when the graphics card is free again */
-  constructor({ dir, backup, gone = () => {}, log = () => {}, get = fetch, run = null, port = PORT, wait = 15000 }) { super(); Object.assign(this, { dir, backup, gone, log, get, base: `http://127.0.0.1:${port}`, port }); this.dead = false; this.old = null; this.oldUp = null; this.stop = null; this.k = 0; this.up = this.begin(run, wait); }
+  constructor({ dir, backup, gone = () => {}, log = () => {}, get = fetch, run = null, port = PORT, wait = 15000, room = async () => null, size = () => {} }) { super(); Object.assign(this, { dir, backup, gone, log, get, room, size, base: `http://127.0.0.1:${port}`, port }); this.dead = false; this.old = null; this.oldUp = null; this.stop = null; this.k = 0; this.up = this.begin(run, wait); }
   async begin(run, wait) {
     const t = Date.now(); let left = null;
     try {
-      this.ref = fs.readFileSync(path.join(this.dir, 'butler.wav')).toString('base64'); this.words = fs.readFileSync(path.join(this.dir, 'butler.txt'), 'utf8').trim(); const P = path.join(this.dir, 'program'), M = path.join(this.dir, 'models');
-      this.child = run ? run() : spawn(path.join(P, EXE), ['-m', path.join(M, MODEL[0]), '--mmproj', path.join(M, MODEL[1]), '--host', '127.0.0.1', '--port', String(this.port), '-c', '1024', '-b', '256', '-ub', '256', '-np', '1', '-t', '4', '-ngl', '99', '--load-mode', 'none', '--fit', 'off', '--no-webui'], { cwd: P, windowsHide: true, stdio: 'ignore' });
+      this.ref = fs.readFileSync(path.join(this.dir, 'butler.wav')).toString('base64'); this.words = fs.readFileSync(path.join(this.dir, 'butler.txt'), 'utf8').trim(); const P = path.join(this.dir, 'program'), M = path.join(this.dir, 'models'), free = await this.room().catch(() => null), hasBig = hasFiles(this.dir, SIZES.big.files), hasSmall = hasFiles(this.dir, SIZES.small.files), fit = fits(free, hasSmall, run && !hasBig && !hasSmall ? true : hasBig); if (this.dead) return false; this.fit = fit; this.size(fit); this.log(`voice size: ${fit}, ${free === null ? 'free memory not known' : Math.round(free) + ' MB free for it'}`); if (fit === 'none') throw new Error('too little room on the graphics card'); const [model, sound] = SIZES[fit].files;
+      this.child = run ? run() : spawn(path.join(P, EXE), ['-m', path.join(M, model), '--mmproj', path.join(M, sound), '--host', '127.0.0.1', '--port', String(this.port), '-c', '1024', '-b', '256', '-ub', '256', '-np', '1', '-t', '4', '-ngl', '99', '--load-mode', 'none', '--fit', 'off', '--no-webui'], { cwd: P, windowsHide: true, stdio: 'ignore' });
       const c = this.child; c.on('error', e => { left = e.message; }); c.on('exit', n => { left ??= 'ended with ' + n; if (this.child === c) this.child = null; });
       while (Date.now() - t < wait) { if (this.dead) return false; if (left) throw new Error(left); try { if ((await this.get(this.base + '/health', { signal: AbortSignal.timeout(900) })).ok) { this.emit('message', { ready: true, took: Date.now() - t }); this.warm(); return true; } } catch { /* not yet */ } await new Promise(r => setTimeout(r, 90)); }
       throw new Error('not ready in time');
@@ -55,4 +59,4 @@ class Human extends EventEmitter {
   free(done = () => {}) { const c = this.child; this.child = null; this.stop?.abort(); if (!c?.pid) return done(); if (process.platform === 'win32') execFile('taskkill', ['/pid', String(c.pid), '/t', '/f'], { windowsHide: true, timeout: 5000 }, () => done()); else { c.kill('SIGKILL'); done(); } }
   kill() { if (this.dead) return; this.dead = true; this.cur = null; const w = this.old; this.old = null; try { w?.kill(); } catch { /* it was gone */ } this.free(() => this.gone()); this.emit('exit'); }
 }
-module.exports = { Human, find, most, shape, loud, RATE };
+module.exports = { Human, SIZES, fits, find, most, shape, loud, RATE };

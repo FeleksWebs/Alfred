@@ -1,0 +1,32 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
+const L = require('../core/teamlog'), { Store } = require('../core/store'), { Talk } = require('../core/talk'), { closeMine } = require('../core/mine');
+const T0 = +new Date(2026, 9, 5, 14, 0), fake = d => ({ d, load(_n, e) { return this.d || e; }, save(_n, v) { this.d = JSON.parse(JSON.stringify(v)); } });
+const make = d => { const c = { t: T0 }, s = fake(d), l = new L.TeamLog(s, () => c.t); return { c, s, l }; };
+test('what was sent and what came back', () => {
+  const { c, s, l } = make(), a = l.sent('How tall is the lighthouse?'); assert.equal(l.view().items[0].state, 'wait'); l.asking(a, 'Gemini'); c.t += 21000; assert.ok(l.got(a, { text: 'About 40 metres.', who: 'Gemini' })); const v = l.view('online team', a);
+  assert.deepEqual(v.items[0], { id: a, kind: 'ask', title: 'How tall is the lighthouse?', day: 'Today', time: '14:00', sent: 'How tall is the lighthouse?', state: 'ok', who: 'Gemini', got: 'About 40 metres.', took: '21 seconds', answered: '14:00' }); assert.equal(v.name, 'Online team'); assert.equal(v.open, a); assert.equal(l.view('x', 99).open, null);
+  assert.equal(l.got(a, { text: 'second' }), false); assert.equal(l.get(a).got, 'About 40 metres.'); assert.equal(s.d.items.length, 1);
+  const b = l.sent('Another?'); l.got(b, { why: 'Gemini: no quota left' }); assert.equal(l.view().items[0].state, 'none'); assert.equal(l.view().items[0].got, 'Gemini: no quota left'); const d = l.sent('Third?'); l.got(d, { state: 'stopped' }); assert.equal(l.get(d).state, 'stopped'); assert.equal(l.view().items[0].id, d);
+});
+test('names in the list', () => { assert.equal(L.title({ kind: 'report', sent: 'What went wrong:\nThe lamp flickers\n\nThe chat:\nMe: x' }), 'Bug report: The lamp flickers'); assert.equal(L.title({ kind: 'ask', sent: require('../core/share').question('Me: hello') }), 'A part of our chat'); assert.ok(L.title({ kind: 'ask', sent: 'word '.repeat(60) }).length <= 70); });
+test('after a restart: waiting ones got no answer, damaged ones are left out, never more than the limit', () => {
+  const { l } = make({ items: [{ at: T0, sent: 'a', state: 'wait' }, null, { at: 'x', sent: 'b' }, { at: T0, sent: 5 }, { at: T0, sent: 'c', state: 'ok', got: 'd', who: {} }] }); assert.deepEqual(l.items.map(i => [i.id, i.state, i.who]), [[1, 'stopped', ''], [2, 'ok', '']]); assert.equal(l.sent('new'), 3);
+  for (let i = 0; i < 90; i++) l.sent('q' + i); assert.equal(l.items.length, L.MOST); assert.equal(new Set(l.items.map(i => i.id)).size, L.MOST);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-')), s = new Store(dir), x = new L.TeamLog(s); x.got(x.sent('hello'), { text: 'hi', who: 'Claude' }); assert.equal(new L.TeamLog(new Store(dir)).items[0].got, 'hi'); fs.rmSync(dir, { recursive: true });
+  const bad = new L.TeamLog({ load: (_n, e) => e, save() { throw new Error('disk full'); } }); assert.ok(bad.got(bad.sent('still works'), { text: 'yes' }));
+});
+test('ways to ask for it', () => {
+  for (const q of ['Show me the AI team log', 'Open the online team chat log', 'Alfred, can you show me what the AI team said?', 'What did the AI team say?', 'What did the online team come back with?', 'What did Gemini answer?', 'Show me the last answer from the AI team', 'Did the AI team get back to me yet?', 'Has the AI team answered?', 'What did I ask the AI team?', "Show me the AI team's answers", 'Open the team log please', 'what did you send to the ai team', 'Show me the messages with the online team', 'Can I see the AI team history?', 'Show the A.I. team log', "Show me the AI team's last answer", "What was the AI team's answer?", 'Check if the AI team answered', "What's the last answer from the online team?", "Read Claude's latest reply"]) assert.equal(L.ask(q), 'show', q);
+  for (const q of ['Clear the AI team log', 'Delete the online team history']) assert.equal(L.ask(q), 'clear', q); for (const q of ['Close the AI team log', 'Hide the team window']) assert.equal(L.ask(q), 'shut', q);
+  for (const q of ['Ask the AI team how tall Big Ben is', 'Show this chat to the AI team', 'Send the chat to the online team', 'Tell the AI team what we said', 'What did the team say about the match on Friday', 'Did my team win?', 'Has the team played today?', 'Open the chat', 'Claude', 'Open Claude', 'Show me my messages', 'What did I say?', 'Clear the chat', 'What did my mum say?', 'Open the team folder', 'Is the AI team on?', 'What can the AI team do?', 'Open ChatGPT', 'Show me the answer', 'Open ChatGPT window', 'Open Claude chat', 'Close ChatGPT', 'Clear ChatGPT history', 'What did my team say?', 'Did our team reply?', 'What did the other team say?', 'Delete my team messages']) assert.equal(L.ask(q), null, q);
+});
+test('through his ears', () => {
+  const { l } = make(); let open = false; const k = new Talk({ now: () => new Date(T0), jobs: { view: () => [] }, wishes: { add: x => ({ item: { id: 1, text: x } }), open: [] }, todo: { open: [], find: () => [] } }); k.team = true; k.shares = true; k.teamLog = { log: l, open: () => open, name: () => 'online team' };
+  let r = k.hear('Can you show me what the AI team said?'); assert.equal(r.act, 'teamlog'); assert.match(r.say, /Nothing has gone/); l.got(l.sent('x'), { text: 'y' }); assert.match(k.hear('What did the AI team say?').say, /last answer came today at 14:00/);
+  assert.notEqual(k.hear('Close the AI team log').act, 'teamlog'); open = true; assert.equal(k.hear('Close the AI team log').on, false);
+  r = k.hear('Clear the AI team log'); assert.match(r.say, /Shall I delete the one entry/); assert.equal(k.hear('no').say, 'As you wish, sir.'); assert.equal(l.items.length, 1); k.hear('Clear the AI team log'); r = k.hear('yes'); assert.equal(l.items.length, 0); assert.equal(r.act, 'teamlog');
+  assert.equal(k.hear('Ask the AI team how tall Big Ben is').act, 'team'); assert.equal(k.hear('Tell the online team what we said about the calendar').act, 'share');
+});
+test('closing it like his other windows', () => { assert.deepEqual(closeMine('Close it', ['day', 'team']).which, ['team']); assert.deepEqual(closeMine('Close the AI team window', ['day', 'team']).which, ['team']); assert.equal(closeMine('Close the team', ['day']), null); });
+test('the window puts texts in as text, never as a page', () => { const s = fs.readFileSync(path.join(__dirname, '../ui/team.js'), 'utf8'); assert.doesNotMatch(s, /innerHTML|insertAdjacentHTML|document\.write/); });

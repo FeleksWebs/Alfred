@@ -28,7 +28,7 @@ class Mail {
 }
 /** What is asked about the emails, or null */
 function asks(q, recent) {
-  if (/\b(?:what|when|why) did (?:i|we|you)\b|\b(?:if i (?:say|ask|tell)|when i (?:say|ask|tell)|from now on|in future|how you (?:answer|reply|handle|format))\b/.test(q)) return null;
+  if (/\b(?:what|when|why) did (?:i|we|you)\b|\b(?:next time|if i (?:say|ask|tell)|when i (?:say|ask|tell)|from now on|in (?:the )?future|how you (?:answer|reply|handle|format)|(?:do|did) you remember\b|remember (?:that|to)\b|(?:don't|do not|never) (?:tell|show|read|list|give)\b)\b/.test(q) || require('./mailstyle').ask(q, false)) return null;
   const M = /\b(?:e-?mails?|inbox|mail(?:box)?)\b/, EXP = /\b(?:expand|more details?|full details?|in detail|bullet points?|elaborate)\b/, N = { first: 1, '1st': 1, top: 1, latest: 1, newest: 1, last: 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, fifth: 5 }, o = q.match(/\b(first|1st|top|latest|newest|last|second|2nd|third|3rd|fourth|4th|fifth)\b/) || q.match(/\bnumber (\d)\b/), num = o ? N[o[1]] || +o[1] : null;
   if (!M.test(q)) {
     if (!recent) return null;
@@ -38,9 +38,25 @@ function asks(q, recent) {
     return num && /^(?:read|open|show|what(?:'s| is| does)|tell me|summari[sz]e|sum up)\b/.test(q) && (/\b(?:one|say|about|\d)\b/.test(q) || /^(?:read|summari[sz]e|sum up) (?:the )?(?:first|1st|top|latest|newest|last|second|2nd|third|3rd|fourth|4th|fifth)$/.test(q)) ? { op: 'read', n: num, style: 'short' } : null;
   }
   if (/^(?:add|put|set|create|make|note|schedule|remember)\b/.test(q)) return null; if (/^(?:what|who|how|why) (?:is|are|do|does) (?:an? )?(?:e-?mails?|mail)\b(?! from)/.test(q)) return null; if (/^how (?:to|do i|can i|could i|should i)\b/.test(q)) return null; if (/\b(?:send|reply|forward|answer)\b/.test(q) && !/^(?:did|has|have)\b/.test(q)) return { op: 'send' }; if (/\b(?:delete|remove|move|archive|unsubscribe|clean up|mark)\b/.test(q)) return { op: 'change' }; if (/\b(?:write|draft|address|remind|open (?:my |the )?(?:e-?mails?|mail|inbox)$)\b/.test(q)) return null;
-  const who = (q.match(/\bfrom (?!today|yesterday|this|last|the last)(?:the )?([\p{L}\p{N}' .&-]{2,40}?)(?= say| about| today| yesterday| this| please|[?.,]|$)/u) || [])[1] || null, days = /\btoday\b/.test(q) ? 1 : /\byesterday\b/.test(q) ? 2 : /\bweek\b/.test(q) ? 7 : null;
+  const NW = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20 };
+  const qn = q.replace(/\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)\b/g, (_m, w) => String(NW[w]));
+  const who = (q.match(/\bfrom (?!today|yesterday|this|last|the last)(?:the )?([\p{L}\p{N}' .&-]{2,40}?)(?= say| about| today| yesterday| this| please|[?.,]|$)/u) || [])[1] || null;
+  const dm = qn.match(/\b(?:last|past)\s+(\d{1,2})\s+(day|week)s?\b/), days = /\btoday\b/.test(q) ? 1 : /\byesterday\b/.test(q) ? 2 : dm ? Math.min(90, Math.max(1, +dm[1] * (dm[2] === 'week' ? 7 : 1))) : /\bweek\b/.test(q) ? 7 : null;
+  const cm = qn.match(/\b(?:last|latest|newest|recent|top)\s+(\d{1,2})\b(?!\s*(?:days?|weeks?|months?|hours?|minutes?))/) || qn.match(/\b(\d{1,2})\s+(?:(?:last|latest|newest|recent|most recent|new|unread)\s+)*e-?mails?\b/), count = cm ? Math.max(1, Math.min(20, +cm[1])) : null;
+  const anyAge = !days && (!!count || /\b(?:recent|latest|last|newest|all)\b/.test(q));
   if (EXP.test(q) && (num || who || /\b(?:that|this|the) e-?mail\b/.test(q))) return { op: 'read', n: num || 0, who, style: 'expand' };
-  if (/\b(?:read|what (?:does|did)|say|says|summari[sz]e|sum up)\b/.test(q) && (num || who) && !/\bemails\b/.test(q)) return { op: 'read', n: num || 1, who, style: EXP.test(q) ? 'expand' : 'short' }; if (/\b(?:important|urgent|need|matter|should i|worth)\b/.test(q)) return { op: 'important', days };
-  return /\b(?:any|do i|have i|what|check|show|read|list|find(?! out)|search|new|latest|last|recent|look(?:ing)?|how (?:many|are|is)|tell|get|got|unread)\b/.test(q) ? { op: 'list', who, days } : null;
+  if (/\b(?:read|what (?:does|did)|say|says|summari[sz]e|sum up)\b/.test(q) && (num || who) && !/\bemails\b/.test(q)) return { op: 'read', n: num || 1, who, style: EXP.test(q) ? 'expand' : 'short' }; if (/\b(?:important|urgent|need|matter|should i|worth)\b/.test(q)) return { op: 'important', days, ...(anyAge ? { anyAge: true } : {}) };
+  if (/^(?:the |my )?e-?mails?$/.test(q)) return { op: 'list', who: null, days: null };
+  return (days || count || /\b(?:any|do i|have i|what|check|show|read|list|find(?! out)|search|new|newest|latest|last|recent|look(?:ing)?|how (?:many|are|is)|tell|get|got|unread)\b/.test(q)) ? { op: 'list', who, days, ...(count ? { count } : {}), ...(anyAge ? { anyAge: true } : {}) } : null;
 }
-module.exports = { Mail, asks, word, body };
+/** Selects matching emails without restricting recent/general checks to 7 days or resetting on Mondays. */
+async function pick(mail, r = {}, mailDays = null, now = new Date()) {
+  const askedDays = !!r.days, days = askedDays ? r.days : (r.who || r.anyAge ? null : (mailDays || null));
+  const since = days ? new Date(now).setHours(0, 0, 0, 0) - (days - 1) * 864e5 : 0;
+  const max = r.max || (r.who ? 200 : Math.max(60, (r.count || 0) * 2));
+  let all = await mail.latest({ max, since }), fellBack = false;
+  if (!all.length && days && !askedDays) { all = await mail.latest({ max, since: 0 }); fellBack = all.length > 0; }
+  const newest = all[0] || (since ? (await mail.latest({ max: 1 }))[0] || null : null);
+  return { all, days: fellBack ? null : days, newest, fellBack };
+}
+module.exports = { Mail, asks, pick, word, body };

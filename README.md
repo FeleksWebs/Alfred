@@ -38,6 +38,8 @@ Things to write in the chat:
 - Try another way to disappear; I like this one; appear differently
 - Show me another pop-up (the small window for calendar and emails)
 - Can you read this thing? (He says when he lacks a skill, and asks: write it on the list for his builders?)
+- What did the AI team say? (a window with everything that was sent and what came back; it also opens when an answer comes)
+- Tick everything on my to-do list; what programs can you open?
 - What have you noticed about me? Stop noticing my music
 - That's all
 

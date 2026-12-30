@@ -13,14 +13,32 @@ const TASK = q => `Someone asks the question below through the assistant on thei
 const ARGS = { gemini: () => ['-p', 'Read task.txt in this folder and do what it says. Reply with the answer only. Do not change files or run commands.', '--sandbox', '--print-timeout', '4m'], chatgpt: (_q, d) => ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '-o', path.join(d, 'answer.txt'), '-'], copilot: q => ['-p', TASK(q), '--silent', '--no-custom-instructions', '--disable-builtin-mcps', '--no-ask-user', '--no-auto-update', '--disallow-temp-dir', '--deny-tool=shell', '--deny-tool=read', '--deny-tool=write'], claude: () => ['-p', '--output-format', 'text', '--allowedTools', 'WebSearch,WebFetch', '--disallowedTools', 'Bash,PowerShell,Read,Edit,Write,NotebookEdit'] };
 const LIMIT = /(?:hit|reached|exceeded) your [^.\r\n]{0,30}(?:limit|quota)|usage limit|out of (?:credits|quota|tokens)|quota exceeded|RESOURCE_EXHAUSTED/i;
 class Team {
-  constructor({ find = where, run = spawn, order = ORDER, wait = 24e4 } = {}) { Object.assign(this, { find, run, order, wait }); this.child = null; }
-  who(first) { return [...new Set([first, ...this.order])].filter(k => k && NAME[k] && this.find(k)); }
+  constructor({ find = where, run = spawn, order = ORDER, wait = 24e4, customPaths = {}, enabled = {}, preferred = 'auto' } = {}) {
+    Object.assign(this, { find, run, order, wait, customPaths: {}, enabled: {}, preferred: 'auto' });
+    this.child = null;
+    this.configure({ customPaths, enabled, preferred });
+  }
+  configure({ customPaths, enabled, preferred } = {}) {
+    if (customPaths !== undefined) this.customPaths = { ...(customPaths || {}) };
+    if (enabled !== undefined) this.enabled = { ...(enabled || {}) };
+    if (preferred !== undefined) this.preferred = NAME[preferred] ? preferred : 'auto';
+  }
+  pathOf(k) {
+    const c = this.customPaths?.[k];
+    if (c && fs.existsSync(c)) return c;
+    return this.find(k);
+  }
+  detected() { return this.order.filter(k => NAME[k] && this.pathOf(k)); }
+  who(first) {
+    const pref = this.preferred && this.preferred !== 'auto' ? this.preferred : null;
+    return [...new Set([first, pref, ...this.order])].filter(k => k && NAME[k] && this.enabled[k] !== false && this.pathOf(k));
+  }
   /** on(name) is called when an AI starts. Returns { who, text } or { tried } */
   async ask(q, { first = null, on = () => {} } = {}) { const tried = []; this.stopped = false; for (const k of this.who(first)) { if (this.stopped) break; on(NAME[k]); const r = await this.one(k, q); if (r.text) return { who: NAME[k], text: r.text, tried }; tried.push(`${NAME[k]}: ${r.why}`); } return { tried, stopped: this.stopped }; }
   one(k, q) {
     return new Promise(ok => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alfred-team-')); fs.writeFileSync(path.join(dir, 'task.txt'), TASK(q)); let a = '', b = '', done = false; const end = r => { if (done) return; done = true; clearTimeout(t); this.child = null; try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows may still hold it */ } ok(r); }; let p; const t = setTimeout(() => { p?.kill(); end({ why: 'took too long' }); }, this.wait);
-      try { p = this.child = this.run(this.find(k), ARGS[k](q, dir), { cwd: dir, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return end({ why: e.message }); }
+      try { p = this.child = this.run(this.pathOf(k), ARGS[k](q, dir), { cwd: dir, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return end({ why: e.message }); }
       p.stdout.on('data', d => { a += d; }); p.stderr.on('data', d => { b += d; }); p.on('error', e => end({ why: e.message })); p.on('close', c => { const f = path.join(dir, 'answer.txt'); let s = (k === 'chatgpt' && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : a).trim(); if (c !== 0 || !s || s.length < 300 && LIMIT.test(s + b)) return end({ why: LIMIT.test(s + b) ? 'no quota left' : 'did not answer' }); end({ text: s.replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#+\s*/gm, '').slice(0, 4000) }); });
       p.stdin.on('error', () => {}); p.stdin.end(k === 'chatgpt' || k === 'claude' ? TASK(q) : '');
     });

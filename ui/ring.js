@@ -1,7 +1,7 @@
 'use strict';
 const $ = i => document.getElementById(i), cv = $('c'), g = cv.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)');
 let S = { show: false, fade: null, R: 96, dots: [], jobs: [], dim: false, label: '', quiet: false, green: false, shape: null, hear: false, look: {} }, M = strengths([]);
-let W = 0, H = 0, ph = 0, last = 0, vis = 0, op = .95, gv = 0, mo = 0, hv = 0, form = 1, born = 1, bornFor = 2, hidAt = -1e9, flash = new Map(), shapeWas = 'mail', timer = 0, raf = 0, asleep = true, sayTok = 0, frames = 0, fadedSent = false;
+let W = 0, H = 0, ph = 0, last = 0, vis = 0, op = .95, gv = 0, mo = 0, hv = 0, pr = 0, rip = 1, form = 1, born = 1, bornFor = 2, hidAt = -1e9, flash = new Map(), shapeWas = 'mail', timer = 0, raf = 0, asleep = true, sayTok = 0, frames = 0, fadedSent = false;
 const L = new Light();
 // His voice: how loud he is, 30 times a second, from the moment the sound starts
 let sv = 0, V = null, lv = 0, tv = 0; alfred.on('voice', v => { V = v; wake(); }); const loud = () => { if (!V) return 0; const i = (Date.now() - V.at) / 1000 * 30; if (i > V.env.length + 25) { V = null; return 0; } return i < 0 ? 0 : V.env[Math.floor(i)] || 0; };
@@ -41,7 +41,8 @@ function drawTodo(o, x, y0) { // x: where the list ends on its right side
 }
 // Alfred must know where his buttons are, because the rest of this window lets clicks through
 function tellSpots() { const l = ['todo', 'block'].map($).filter(e => e.classList.contains('on')).map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }), k = JSON.stringify(l); if (k !== spotKey) { spotKey = k; alfred.send('spots', l); } }
-const midY = () => S.R * 1.75 + 14;
+const midY = () => S.R * 1.75 + 64; // the room above him is for his thinking bubble
+let bubble = ''; function think() { const t = S.show && !S.shape && vis > .5 && born > .9 ? S.think || '' : '', b = $('tb'); if (t === bubble) return; bubble = t; if (t) { b.firstElementChild.textContent = t; const x = innerWidth / 2 + S.R * .5, y = midY() - S.R * 1.28; b.style.left = Math.min(x, innerWidth - 150) + 'px'; b.style.top = y + 'px'; } b.classList.toggle('on', !!t); }
 const near = (a, b, k, dt) => Math.abs(b - a) < .004 ? b : a + (b - a) * (still.matches ? 1 : 1 - Math.exp(-dt * k));
 // Exactly one picture is planned at a time. Without this every message started one more drawing loop, and the light stuttered.
 const plan = ms => { clearTimeout(timer); if (raf) return; if (ms <= 0) raf = requestAnimationFrame(frame); else timer = setTimeout(() => { raf ||= requestAnimationFrame(frame); }, ms); };
@@ -53,23 +54,26 @@ function middle(x0, y0, R, al, p) {
 function frame(ms) {
   raf = 0;
   frames++; const dt = Math.min(.12, (ms - last) / 1000) || .033; last = ms; if (!still.matches) ph += dt;
-  vis = near(vis, S.show ? 1 : 0, !S.show && S.fade === 'slow' ? 2.1 : 6, dt); op = near(op, S.quiet && !L.busy && !S.green ? .94 : 1, 2.2, dt); gv = near(gv, S.green ? 1 : 0, 3.2, dt); sv = near(sv, S.stay ? 1 : 0, 4, dt); mo = near(mo, S.shape ? 1 : 0, 4.6, dt); hv = near(hv, S.hear ? 1 : 0, 6, dt); { const l = loud(); lv += (l - lv) * (1 - Math.exp(-dt * (l > lv ? 26 : 11))); tv = near(tv, V ? 1 : 0, 7, dt); } if (born < 1) { born = Math.min(1, born + dt / bornFor); if (S.show) vis = 1; }
+  vis = near(vis, S.show ? 1 : 0, !S.show && S.fade === 'slow' ? 2.1 : 6, dt); op = near(op, S.quiet && !L.busy && !S.green ? .94 : 1, 2.2, dt); gv = near(gv, S.green ? 1 : 0, 3.2, dt); sv = near(sv, S.stay ? 1 : 0, 4, dt); mo = near(mo, S.shape ? 1 : 0, 4.6, dt); hv = near(hv, S.hear ? 1 : 0, 6, dt); pr = near(pr, dragId !== null ? 1 : 0, 22, dt); if (rip < 1) rip = still.matches ? 1 : Math.min(1, rip + dt * 3.1); { const l = loud(); lv += (l - lv) * (1 - Math.exp(-dt * (l > lv ? 26 : 11))); tv = near(tv, V ? 1 : 0, 7, dt); } if (born < 1) { born = Math.min(1, born + dt / bornFor); if (S.show) vis = 1; }
   if (going >= 0) { if (S.show && !trial) { going -= dt / goFor * 2.4; vis = 1; if (going < 0) going = -1; } else if (going < 1) { going = Math.min(1, going + dt / goFor); vis = 1; } else if (trial) { vis = 1; trial -= dt; if (trial <= 0) { trial = 0; going = -1; birth(2); } } else { vis = 0; going = -1; } }
   if (S.show) form = Math.min(1, form + dt / (still.matches ? .01 : 2.6)); ownLight(); L.step(dt, still.matches);
   // p: the moment in the version that runs now, coming or going
   let st = null, p9 = 1, mid = false, rest = null; if (born < 1) { st = inNow(); p9 = born; mid = true; } else if (going >= 0) { if (goAs.rev) { st = IN[goAs.rev]; p9 = 1 - going; mid = true; } else { st = goAs; p9 = going; rest = (goAs.left || left)(going); } } const gone = trial && going >= 1;
   if (S.shape) shapeWas = S.shape;
-  const R = S.R, x0 = W / 2, y0 = midY(), br = (S.dim ? .95 : 1) * op, A = vis, f = sm(form); g.clearRect(0, 0, W, H);
+  const R = S.R * (1 - .075 * pr), x0 = W / 2, y0 = midY(), br = (S.dim ? .95 : 1) * op, A = vis, f = sm(form); g.clearRect(0, 0, W, H);
   if (vis > 0 && !gone) {
     // a soft dark shade behind him, so he can be read on a light wallpaper too
-    const sh0 = g.createRadialGradient(x0, y0, R * .9, x0, y0, R * 1.72); sh0.addColorStop(0, `rgba(14,15,19,${.62 + .32 * sv})`); sh0.addColorStop(.6 + .12 * sv, `rgba(14,15,19,${.46 + .44 * sv})`); sh0.addColorStop(1, 'rgba(14,15,19,0)'); g.globalAlpha = A * f * (mid ? sm(p9 * 1.6) : rest ? rest.shade : 1); g.fillStyle = sh0; g.beginPath(); g.arc(x0, y0, R * 1.72, 0, TAU); g.fill(); if (!mid) { g.globalAlpha = .4 * br * (1 - mo) * A * f * (rest ? rest.clock : 1); g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.beginPath(); g.arc(x0, y0, R, 0, TAU); g.stroke(); }
+    const sh0 = g.createRadialGradient(x0, y0, R * .9, x0, y0, R * 1.72); sh0.addColorStop(0, `rgba(14,15,19,${.62 + .32 * sv})`); sh0.addColorStop(.6 + .12 * sv, `rgba(14,15,19,${.46 + .44 * sv})`); sh0.addColorStop(1, 'rgba(14,15,19,0)'); g.globalAlpha = A * f * (mid ? sm(p9 * 1.6) : rest ? rest.shade : 1); g.fillStyle = sh0; g.beginPath(); g.arc(x0, y0, R * 1.72, 0, TAU); g.fill();
+    if (pr > .01 && !mid) { const pg = g.createRadialGradient(x0, y0, R * .45, x0, y0, R * 1.85); pg.addColorStop(0, `rgba(110,168,254,${.16 * pr})`); pg.addColorStop(.55, `rgba(110,168,254,${.28 * pr})`); pg.addColorStop(1, 'rgba(110,168,254,0)'); g.globalAlpha = A * f; g.fillStyle = pg; g.beginPath(); g.arc(x0, y0, R * 1.85, 0, TAU); g.fill(); }
+    if (!mid) { g.globalAlpha = (.4 + .52 * pr) * br * (1 - mo) * A * f * (rest ? rest.clock : 1); g.strokeStyle = pr > .15 ? '#6ea8fe' : '#fff'; g.lineWidth = 1.2 + 1.6 * pr; g.beginPath(); g.arc(x0, y0, R, 0, TAU); g.stroke(); }
+    if (rip < 1 && !mid && !still.matches) { const rr = R * (1 + .75 * (1 - (1 - rip) ** 2)); g.globalAlpha = .72 * (1 - rip) ** 2 * A * f; g.strokeStyle = '#6ea8fe'; g.lineWidth = Math.max(.8, 2.4 * (1 - rip)); g.beginPath(); g.arc(x0, y0, rr, 0, TAU); g.stroke(); }
     L.glow(g, x0, y0, R, A * br * (mid ? sm(p9 * 1.3 - .3) : rest ? rest.clock : 1), 1 - .27 * mo);
-    const b = new Batch(g), s = R * .0175, E = SHAPE[shapeWas], tint = gv > .01 && !L.busy ? COL.green : L.col, sh = 1 + hv * .8 + (still.matches ? 0 : lv * 2.4);
+    const b = new Batch(g), s = R * .0175, E = SHAPE[shapeWas], tint = gv > .01 && !L.busy ? COL.green : pr > .15 && !L.busy ? COL.blue : L.col, sh = 1 + hv * .8 + (still.matches ? 0 : lv * 2.4);
     for (const d of D) {
       let [x, y] = place(d, R, ph, sh), q9 = null; const v = M.s[d.i], e = E[d.i]; if (st) { q9 = st.dot(d, x, y, p9, R); if (!q9 || q9.al < .02) continue; x = q9.x; y = q9.y; }
       if (mo) { x += (e[0] * R - x) * mo; y += (e[1] * R - y) * mo; }
       if (f < 1) { const q = sm(form * 1.5 - d.h * .5), sx = (rnd(d.i + 900) - .5) * W * .96, sy = rnd(d.i + 1800) * H * .95 - y0; x = sx + (x - sx) * q; y = sy + (y - sy) * q; }
-      const an = L.old ? Math.atan2(y, x) : 0, k = Math.max(L.old ? L.at(an) : L.level ? L.at(Math.atan2(y, x)) : 0, mo * .6 * (L.col === COL.white ? 0 : 1), gv * .85), fl = flash.has(d.i) ? Math.max(0, 1 - (ph - flash.get(d.i)) / 2.4) : 0;
+      const an = L.old ? Math.atan2(y, x) : 0, k = Math.max(L.old ? L.at(an) : L.level ? L.at(Math.atan2(y, x)) : 0, mo * .6 * (L.col === COL.white ? 0 : 1), gv * .85, pr * .6), fl = flash.has(d.i) ? Math.max(0, 1 - (ph - flash.get(d.i)) / 2.4) : 0;
       b.add(x0 + x, y0 + y, s * big(v) * (1 + .3 * lv + .45 * Math.max(k * (gv > .5 ? .4 : 1), 0) + 2.2 * fl) * (q9 ? q9.z : 1), (bright(v) + (1 - bright(v)) * Math.max(k, fl, q9 ? q9.hot : 0)) * br * (q9 ? q9.al : 1), gv > k - .01 && gv > .1 ? COL.green : L.old && tint === L.col ? L.colAt(an) : tint, Math.min(1, k * 1.6));
     }
     for (const [d, v] of M.stars) { const a = rnd(d) * TAU, r = R * (1.6 + rnd(d + 5000) * .11), fl = flash.has(d) ? Math.max(0, 1 - (ph - flash.get(d)) / 2.4) : 0; b.add(x0 + r * Math.cos(a), y0 + r * Math.sin(a), s * (.7 + .3 * v + 2 * fl), (.4 + .5 * v + fl) * br * f * (1 - mo) * (mid ? sm(p9 * 2 - 1) : rest ? rest.clock : 1), COL.white, 0); }
@@ -79,11 +83,11 @@ function frame(ms) {
     const t = A * Math.max(0, 1 - mo * 1.6) * f * (1 - tv) * (mid ? Birth.clock(p9) : rest ? rest.clock : 1); if (t > .01) { g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 3; g.strokeStyle = '#15171d90'; g.fillStyle = '#fff'; g.globalAlpha = t * br * .92; const n = new Date(), T = (q, z, dy, w) => { g.font = `${w} ${z}px Figtree,"Segoe UI",sans-serif`; g.strokeText(q, x0, y0 + dy); g.fillText(q, x0, y0 + dy); }; T(`${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`, R * .56, -R * .1, 500); T(S.label || n.toLocaleDateString('en-GB', { weekday: 'long' }), Math.max(13, R * .23), R * .38, 400); }
     g.globalAlpha = 1;
   }
-  drawDay(); paintJobs(dt); $('low').style.top = (S.show || vis > .02 ? midY() + S.R * 1.74 : 12) + 'px';
+  drawDay(); think(); paintJobs(dt); $('low').style.top = (S.show || vis > .02 ? midY() + S.R * 1.74 : 12) + 'px';
   if (vis === 0 && !S.show && S.fade === 'slow' && !fadedSent) { fadedSent = true; alfred.send('faded'); }
   if (vis === 0 && !S.show && !S.jobs.length) { asleep = true; g.clearRect(0, 0, W, H); alfred.send('asleep'); return; }
-  const moving = born < 1 || going >= 0 || sv !== (S.stay ? 1 : 0) || V || tv > 0 || L.busy || vis !== (S.show ? 1 : 0) || mo !== (S.shape ? 1 : 0) || gv !== (S.green ? 1 : 0) || form < 1 || flash.size && ph - Math.max(...flash.values()) < 2.5 || S.hear;
-  const fps = born < 1 || going >= 0 ? 60 : moving ? 30 : S.show ? (still.matches ? 1 : S.quiet ? 6 : 24) : 4; plan(Math.max(0, 1000 / fps - 6));
+  const moving = born < 1 || going >= 0 || sv !== (S.stay ? 1 : 0) || V || tv > 0 || L.busy || vis !== (S.show ? 1 : 0) || mo !== (S.shape ? 1 : 0) || gv !== (S.green ? 1 : 0) || form < 1 || flash.size && ph - Math.max(...flash.values()) < 2.5 || S.hear || pr > .005 || rip < 1 || dragId !== null;
+  const fps = born < 1 || going >= 0 || pr > .005 || rip < 1 || dragId !== null ? 60 : moving ? 30 : S.show ? (still.matches ? 1 : S.quiet ? 6 : 24) : 4; plan(Math.max(0, 1000 / fps - 6));
 }
 const wake = () => { if (asleep) { asleep = false; last = performance.now(); } plan(0); };
 // progress blocks: a small ring that fills up with a real percentage
@@ -103,4 +107,10 @@ alfred.on('gather', () => { form = 0; born = 1; vis = 1; wake(); });
 /** Shows one version: coming, going (and back again), or just the ring with a new way of resting */
 alfred.on('try', o => { S.look = o.look; if (o.kind === 'in') { if (!birth(2)) wake(); } else if (o.kind === 'out') { going = -1; leave(one('out'), .6); } wake(); });
 alfred.on('snap', v => { going = -1; trial = 0; if (!v) { sayTok++; $('say').dataset.off = ''; $('say').textContent = ''; } vis = v; op = 1; form = 1; born = 1; wake(); });
-alfred.on('over', () => document.body.classList.remove('mouse')); addEventListener('mousemove', () => document.body.classList.add('mouse')); addEventListener('resize', fit); window.info = () => ({ frames, vis, asleep, mo, gv, level: L.level, head: L.head }); fit(); Promise.all([400, 500].map(w => document.fonts.load(w + ' 16px Figtree'))).then(() => alfred.send('ready'));
+let dragId = null;
+const inRing = e => S.show && vis > .3 && !S.shape && Math.hypot(e.offsetX - W / 2, e.offsetY - midY()) <= S.R * 1.45;
+cv.addEventListener('pointerdown', e => { if (e.button !== 0 || !inRing(e)) return; e.preventDefault(); dragId = e.pointerId; rip = still.matches ? 1 : 0; try { cv.setPointerCapture(e.pointerId); } catch {} document.body.classList.add('grab'); wake(); alfred.send('drag', 'start'); });
+cv.addEventListener('pointermove', e => { if (dragId === e.pointerId) { alfred.send('drag', 'move'); return; } cv.style.cursor = inRing(e) ? 'grab' : ''; });
+const endDrag = e => { if (dragId === null || (e && e.pointerId !== dragId)) return; dragId = null; document.body.classList.remove('grab'); cv.style.cursor = ''; wake(); alfred.send('drag', 'end'); };
+cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag); cv.addEventListener('lostpointercapture', endDrag);
+alfred.on('over', () => { document.body.classList.remove('mouse'); if (dragId === null) cv.style.cursor = ''; }); addEventListener('mousemove', () => document.body.classList.add('mouse')); addEventListener('resize', fit); window.info = () => ({ frames, vis, asleep, mo, gv, level: L.level, head: L.head }); fit(); Promise.all([400, 500].map(w => document.fonts.load(w + ' 16px Figtree'))).then(() => alfred.send('ready'));

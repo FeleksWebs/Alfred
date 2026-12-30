@@ -1,0 +1,19 @@
+'use strict';
+// "Do you see my browser?", "what am I watching?": he knows the names of open pages, not the picture. And: several answers become one that flows.
+const ASK = [/^(?:(?:can|could|do) you )?(?:see|check|tell me|show me|know|look(?: at)?)? ?(?:what|which) (?:web ?page|website|site|tab|page|video) (?:is|i have|i(?:'ve| have) got|am i|do i have|i(?:'m| am))\b.{0,30}\b(?:browser|firefox|chrome|edge|open|watching|playing)\b/i, /^(?:(?:(?:can|could|do|did) you (?:also |even |actually )?(?:see|tell|know|look at) |tell me |look at |check |see )?what(?:'s| is| am i| i(?:'m| am)| do i have| have i got)?|(?:(?:can|could|do|did) you (?:also |even |actually )?(?:see|tell|know|look at) |tell me |look at |check |see )(?:my|the))(?: \w+){0,2}? ?(?:watching|(?:looking at|open(?:ed)?|playing)(?: right now| now)? (?:on |in )?(?:my |the )?(?:browser|firefox|chrome|edge|brave|youtube)|(?:on|in)(?: right now| now)? (?:my |the )?(?:browser|firefox|chrome|edge|brave|youtube))\b/i, /^(?:can|could|do) you (?:also |even |actually )?(?:see|look at) (?:my |the )?(?:browser|firefox|chrome|edge|browser window)\b/i, /^what am i (?:watching|looking at)(?: right now| now| on (?:my |the )?(?:screen|pc|computer|browser|firefox|chrome|edge|brave|youtube))?$/i, /^(?:which|what) (?:web ?page|website|site|video|tab|page) (?:is|am i|do i have|have i got)\b.*\b(?:open|watching|playing|looking|on (?:my |the )?(?:browser|firefox|chrome|edge|brave|youtube))\b/i];
+const NOT = /\b(?:close|shut|should|good|recommend|how|why|error|mean|weather|news)\b/i;
+const asks = t => { const q = String(t).trim().replace(/[?.!]+$/, '').replace(/^(?:(?:hey|okay|ok|so|alfred|and|by the way)[, ]+)+/i, ''); return q.split(/\s+/).length <= 18 && !NOT.test(q) && ASK.some(r => r.test(q)); };
+const BROWSER = /^(?:firefox|chrome|msedge|brave|opera|vivaldi)/i;
+const name = t => String(t || '').replace(/^\(\d+\)\s*/, '').replace(/\s+[-\u2013\u2014]\s+(?:Mozilla Firefox|Google Chrome|Microsoft\u200b? Edge|Brave|Opera|Vivaldi)(?: Private Browsing)?\s*$/i, '').replace(/\s+[-\u2013\u2014]\s+YouTube$/i, ' on YouTube').trim();
+/** windows: in the order of the desktop, the front one first */
+function say(windows) {
+  const l = (windows || []).filter(w => BROWSER.test(w.app || '')), open = l.filter(w => w.state !== 'min'), names = [...new Set((open.length ? open : l).map(w => name(w.title)).filter(x => x && !/^(?:mozilla firefox|google chrome|new tab|problem loading page)$/i.test(x)))].slice(0, 3); if (!l.length) return 'I see no browser open, {sir}.'; if (!names.length) return 'Your browser is open, {sir}, but the page has no name yet.';
+  const q = x => `\u201c${x.length > 80 ? x.slice(0, 77).replace(/\s+\S*$/, '') + '\u2026' : x}\u201d`; return `${open.length ? 'You have' : 'Behind the others you have'} ${q(names[0])} open, {sir}${names.length > 1 ? `, and also ${names.slice(1).map(q).join(' and ')}` : ''}. I only see the names of pages, not the picture.`;
+}
+/** Short answers of one sentence with several wishes, in one breath. "Opening Spotify, sir. It is 00:27. And your list is empty." */
+function join(parts, sir = 'sir') {
+  const l = parts.map(p => String(p).trim()).filter(Boolean); if (l.length < 2) return l[0] || ''; const s = sir ? sir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : null;
+  const out = l.map((p, i) => { let x = p; if (i && s) x = x.replace(new RegExp(`,? ${s}(?=[.,:;!?]|$)`, 'i'), '').replace(new RegExp(`^${s}, `, 'i'), ''); x = x.replace(/^[,\s]+/, ''); x = x[0].toUpperCase() + x.slice(1); return /[.!?\u2026]$/.test(x) ? x : x + '.'; });
+  const z = out.at(-1); if (out.length <= 4 && /^(?:It is|It's|The|Your|There|You|Nothing|One|Two|Three|None|A)\b/.test(z)) out[out.length - 1] = `And ${z[0].toLowerCase()}${z.slice(1)}`; return out.join(' ');
+}
+module.exports = { asks, say, name, join };

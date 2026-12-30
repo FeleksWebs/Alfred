@@ -4,9 +4,9 @@
 const LEAD = /^(?:(?:okay|ok|so|now|and|then|well|right|alright|yes|yeah|please|alfred|hey|just|actually|also|can|could|would|will|you|i (?:want|need|would like) you to|i'd like you to|let's|let us|(?:i'?m|i am|we'?re|we are) (?:done|finished)(?: with (?:this|that|it|these|those|them|the \w+|my \w+|your \w+))?|that's (?:all|enough|it)|thank you|thanks)[\s,.]+)+/;
 const VERB = /^(close|closes|closed|clothes|cloths|clothe|hide|shut|exit|quit|dismiss|put away|put|take away|take|turn off|switch off|get rid of|remove|clear|tidy up|tidy|clean up|clean|make)\b\s*/;
 const SOFT = /^(?:remove|clear|tidy|clean|get rid|take|put|turn|switch|make)/; // these can also mean deleting or something else, so a word for a window must be there
-const FILL = new Set("all of the your you're my own those these this that them both it everything any what which you have had got opened open up alfred alfred's alfreds please now for me down away off and or again just showed shown show are is on screen i asked right here there other last one again go sir so to from".split(' '));
+const FILL = new Set("all of the your you're my own those these this that them both it everything any what which you have had got opened open up alfred alfred's alfreds please now for me down away off and or again just showed shown show are is on screen i asked right here there other last one again go sir so to from ai online".split(' '));
 const BOX = /^(?:windows?|tabs?|pages?|pop-?ups?|pops|pop|ups|box|boxes|panels?)$/, MANY = /^(?:windows|tabs|pages|pop-?ups|pops|ups|boxes|panels|all|both|them|these|those|everything|any|what)$/;
-const SUB = [['settings', /^settings?$/], ['memories', /^memor(?:y|ies)$/], ['day', /^(?:day|today|calendar)$/], ['chat', /^(?:chat|conversation)$/]];
+const SUB = [['settings', /^settings?$/], ['memories', /^memor(?:y|ies)$/], ['day', /^(?:day|today|calendar)$/], ['chat', /^(?:chat|conversation)$/], ['team', /^(?:team|log)$/]];
 /** open = the names of his windows that are open now, the newest last. null when it is about something else. */
 function closeMine(raw, open) {
   let q = String(raw).toLowerCase().replace(/[\u2019]/g, "'").replace(/[!?.,]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim().replace(LEAD, '');

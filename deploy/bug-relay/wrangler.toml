@@ -1,0 +1,9 @@
+name = "alfred-bug-relay"
+main = "worker-esm.js"
+compatibility_date = "2026-12-01"
+
+# Create a free KV namespace and paste its id below for persistent rate limits across edge nodes:
+#   npx wrangler kv namespace create RL_KV
+# [[kv_namespaces]]
+# binding = "RL_KV"
+# id = "REPLACE_WITH_KV_ID"

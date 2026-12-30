@@ -4,12 +4,13 @@ const { yesNo } = require('./answers');
 const FIVE = 3e5;
 class Questions {
   constructor(now = () => Date.now()) { this.now = now; this.queue = []; this.cur = null; }
-  ask(text, onAnswer) { this.queue.push({ text, onAnswer, step: 'ask' }); }
+  /** once: no answer is fine, he does not ask again */
+  ask(text, onAnswer, once = false) { this.queue.push({ text, onAnswer, once, step: 'ask' }); }
   /** Call often. Returns something to show, or null. busy: only the small icon turns yellow, and the 5 minutes have not started. */
   tick(busy = false) {
     const t = this.now(), c = this.cur;
     if (c && c.until <= t) {
-      if (c.step === 'ask') { c.step = 'when'; c.until = t + FIVE; return { text: this.aside(), again: true }; }
+      if (c.step === 'ask' && !c.once) { c.step = 'when'; c.until = t + FIVE; return { text: this.aside(), again: true }; }
       this.cur = null; return { end: true, text: null };
     }
     if (!c && this.queue.length && !busy) { this.cur = this.queue.shift(); this.cur.until = t + FIVE; return { text: this.cur.text }; }

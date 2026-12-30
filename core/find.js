@@ -51,7 +51,7 @@ const KIND_RULES = [
   [/\b(?:zip\s+files?|zips?|zipped(?:\s+files?)?|archives?|compressed\s+files?|rar|7z)\b/gi, KINDS.zip],
 ];
 
-const PC_WORDS = /\b(?:files?|filename|documents?|docs?|folders?|downloads?|desktop|onedrive|one drive|on (?:my|this|the) (?:pc|computer|laptop|drive)|hard drive)\b/i;
+const PC_WORDS = /\b(?:files?|filename|documents?|docs?|folders?|director(?:y|ies)|downloads?|desktop|onedrive|one drive|on (?:my|this|the) (?:pc|computer|laptop|drive)|hard drive)\b/i;
 const FILE_ACT = /\b(?:saved|save|downloaded|download|scanned|exported|created|edited|modified|printed|renamed)\b/i;
 const FILE_NOUNS = /\b(?:cv|resume|r[eé]sum[eé]|invoices?|receipts?|bills?|statements?|contracts?|agreements?|letters?|reports?|forms?|tax(?:es)?|payslips?|p60|p45|quotes?|estimates?|budgets?|itinerar(?:y|ies)|tickets?|boarding pass|bookings?|polic(?:y|ies)|insurance|mortgage|lease|tenancy|certificates?|diplomas?|transcripts?|manuals?|guides?|notes?|drafts?|essays?|thesis|assignments?|homework|projects?|proposals?|plans?|workbooks?|logs?|scripts?|configs?|installers?|setup|wallpapers?|logos?|posters?|flyers?|brochures?|warrant(?:y|ies)|claims?|applications?|portfolios?|recordings?|screenshots?|scans?|backups?|attachments?)\b/i;
 const WEB_NO = /\b(?:online|internet|the web|websites?|google|youtube|you tube|wikipedia|amazon|ebay|reddit|spotify|netflix|maps|bbc|news|headlines|weather|forecast)\b/i;
@@ -345,7 +345,8 @@ function strict(text, now = new Date()) {
   const words = [...new Set(tokens)];
 
   if (!words.length && !types && !hasDate && !newest) return null;
-  return { words, types, from, to, newest };
+  const wantFolder = !types && /\b(?:folders?|director(?:y|ies))\b/i.test(body) && !/\b(?:in|from|inside|under) (?:the |my )?(?:downloads?|desktop|documents?|pictures?|videos?|music|onedrive) folders?\b/i.test(body);
+  return { words, types, from, to, newest, ...(wantFolder ? { folders: true } : {}) };
 }
 
 /** Edit distance for small typing mistakes (words of 5+ letters). */
@@ -559,6 +560,7 @@ class Finder {
     }
 
     const found = [];
+    const foundDirs = [];
     let looked = 0, cut = false, ops = 0;
     const start = performance.now();
     const expired = () => looked >= this.most || performance.now() - start >= this.ms;
@@ -569,7 +571,7 @@ class Finder {
       const stats = await Promise.all(batch.map(c => fs.promises.lstat(c.fullPath).catch(() => null)));
       for (let i = 0; i < batch.length; i++) {
         const st = stats[i], c = batch[i];
-        if (!st || st.isSymbolicLink() || !st.isFile()) continue;
+        if (!st || st.isSymbolicLink() || (c.isDir ? !st.isDirectory() : !st.isFile())) continue;
         const at = new Date(st.mtimeMs);
         let dateBonus = 0;
         if (needDate) {
@@ -577,12 +579,13 @@ class Finder {
           if (!dm.ok) continue;
           dateBonus = dm.bonus;
         }
-        found.push({
+        (c.isDir ? foundDirs : found).push({
           path: c.fullPath,
           name: c.name,
           folder: c.folder,
           at,
-          size: st.size,
+          size: c.isDir ? 0 : st.size,
+          ...(c.isDir ? { isDir: true } : {}),
           score: c.wordScore + dateBonus,
         });
       }
@@ -612,6 +615,13 @@ class Finder {
           if (!seenDirs.has(nd)) {
             seenDirs.add(nd);
             queue.push({ dir: fullPath, label: label + ' ' + entry.name });
+            if (!types && (words.length || query.folders)) {
+              const dScore = words.length ? scoreWords(words, entry.name, '') : 100;
+              if (dScore >= 100) {
+                batch.push({ fullPath, name: entry.name, stem: entry.name, folder: folderName, wordScore: dScore, isDir: true });
+                if (batch.length >= 32) { await flush(batch); ops = 0; await yieldNow(); }
+              }
+            }
           }
           continue;
         }
@@ -654,8 +664,9 @@ class Finder {
       if (cut) break;
     }
 
-    found.sort((a, b) => b.score - a.score || b.at - a.at);
-    const hits = found.slice(0, 5).map(({ path: p, name, folder, at, size }) => ({ path: p, name, folder, at, size }));
+    const pool = query.folders ? (foundDirs.length ? foundDirs : found) : (found.length ? found : foundDirs);
+    pool.sort((a, b) => b.score - a.score || b.at - a.at);
+    const hits = pool.slice(0, 5).map(({ path: p, name, folder, at, size, isDir }) => ({ path: p, name, folder, at, size, ...(isDir ? { isDir: true } : {}) }));
     return { hits, looked, cut };
   }
 }
@@ -679,7 +690,8 @@ function line(hit, now = new Date()) {
     else if (same(d, addDays(now, -1))) when = 'yesterday';
     else when = longDate(d, now).replace(/^\S+\s+/, '');
   }
-  return [name, folder ? `in ${folder}` : '', when].filter(Boolean).join(', ');
+  const label = hit.isDir && name ? `${name} (folder)` : name;
+  return [label, folder ? `in ${folder}` : '', when].filter(Boolean).join(', ');
 }
 
 module.exports = { ask, Finder, safe, line };

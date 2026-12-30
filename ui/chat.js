@@ -2,6 +2,48 @@
 const $ = i => document.getElementById(i), log = $('log'), still = matchMedia('(prefers-reduced-motion: reduce)'), TAU = Math.PI * 2;
 let queue = Promise.resolve(), pillT = 0, memId = 0, typing = 0, cards = [], beat = 0;
 const down = () => { log.scrollTop = 1e6; }, el = (c, t) => { const d = document.createElement('div'); d.className = c; if (t) d.textContent = t; return d; };
+// Formats Alfred's messages visually (bullet points, numbered items, bold lead-ins) using plain DOM nodes only.
+const hasList = s => /(?:^|\n)\s*(?:[-\u2022*]\s+\S|\d{1,2}\.\s+\S)/.test(String(s || ''));
+function fillLine(node, text) {
+  const m = text.match(/^([^\n:]{2,64}:)(\s+[\s\S]+)$/);
+  if (m && !/^https?:/i.test(m[1])) {
+    const b = document.createElement('strong'); b.className = 'bk'; b.textContent = m[1];
+    node.append(b, document.createTextNode(m[2]));
+  } else node.append(document.createTextNode(text));
+}
+function formatMsg(box, text) {
+  const s = String(text || '');
+  if (!hasList(s)) { box.classList.remove('rich'); box.textContent = s; return; }
+  box.classList.add('rich');
+  box.replaceChildren();
+  let curList = null, curKind = '', para = [];
+  const flushPara = () => {
+    if (!para.length) return;
+    const p = document.createElement('p'); p.className = 'mp'; p.textContent = para.join('\n');
+    box.append(p); para = [];
+  };
+  const endList = () => { curList = null; curKind = ''; };
+  for (const raw of s.split('\n')) {
+    const line = raw.trimEnd(), trim = line.trim();
+    if (!trim) { flushPara(); endList(); continue; }
+    const bm = trim.match(/^(?:[-\u2022*])\s+(.+)$/);
+    const nm = !bm && trim.match(/^(\d{1,2})\.\s+(.+)$/);
+    if (bm) {
+      flushPara();
+      if (curKind !== 'ul') { curList = document.createElement('ul'); curList.className = 'bl'; box.append(curList); curKind = 'ul'; }
+      const li = document.createElement('li'); fillLine(li, bm[1]); curList.append(li);
+    } else if (nm) {
+      flushPara();
+      if (curKind !== 'ol') { curList = document.createElement('ol'); curList.className = 'nl'; box.append(curList); curKind = 'ol'; }
+      const li = document.createElement('li'), badge = document.createElement('span');
+      badge.className = 'nn'; badge.textContent = nm[1];
+      li.append(badge); fillLine(li, nm[2]); curList.append(li);
+    } else {
+      endList(); para.push(line);
+    }
+  }
+  flushPara();
+}
 const put = e => { log.append(e); while (log.children.length > 60) log.firstChild.remove(); down(); return e; };
 const send = v => { log.querySelectorAll('.q').forEach(e => e.remove()); open(true); put(el('m me', v)); alfred.send('said', v); };
 // buttons for the usual answers; typing always works too
@@ -23,12 +65,12 @@ const box = i => { const l = document.createElement('label'), k = document.creat
 alfred.on('unfold', () => fold(false)); alfred.on('desk', o => { doing = o; const same = desk && JSON.stringify(desk.list) === JSON.stringify(o.list); desk = o; if (!same) $('tl').replaceChildren(...o.list.map(box)); $('tc').textContent = `${o.list.filter(i => i.done).length} / ${o.list.length}`; $('td').hidden = !o.list.length; $('nx').hidden = !o.next; $('nx').lastElementChild.textContent = o.next || ''; $('desk').hidden = !o.list.length && !o.next; $('job').hidden = !o.job; if (o.job) { $('job').firstElementChild.textContent = o.job.pct === null ? o.job.name : `${o.job.name}, ${o.job.pct}%`; $('job').classList.toggle('pc', o.job.pct !== null); $('job').style.setProperty('--p', (o.job.pct || 0) + '%'); } status(); });
 const show = r => queue = queue.then(async () => {
   log.querySelectorAll('.q').forEach(e => e.remove()); log.querySelectorAll('.al').forEach(e => e.classList.add('old')); const p = put(el('m al')); open(true); typing = 1; status();
-  if (still.matches) p.textContent = r.t; else for (let n = 1; n <= r.t.length; n++) { p.textContent = r.t.slice(0, n); down(); await new Promise(f => setTimeout(f, r.t.length > 120 ? 8 : 17)); }
+  if (still.matches) formatMsg(p, r.t); else { const step = r.t.length > 220 ? 3 : r.t.length > 120 ? 2 : 1; for (let n = step; n < r.t.length; n += step) { formatMsg(p, r.t.slice(0, n)); down(); await new Promise(f => setTimeout(f, r.t.length > 120 ? 9 : 16)); } formatMsg(p, r.t); }
   typing = 0; status(); if (r.card) card(r.card); if (r.choices?.length) choices(r.choices); down();
 });
 alfred.on('mine', t => queue = queue.then(() => { log.querySelectorAll('.q').forEach(e => e.remove()); open(true); put(el('m me', t)); }));
 // the local AI's words arrive bit by bit
-let live = null; alfred.on('part', o => queue = queue.then(() => { if (!live) { if (o.end && !o.t) { typing = 0; status(); return; } log.querySelectorAll('.q').forEach(e => e.remove()); log.querySelectorAll('.al').forEach(e => e.classList.add('old')); open(true); live = put(el('m al')); live.style.whiteSpace = 'pre-wrap'; typing = 1; status(); } const near = log.scrollHeight - log.scrollTop - log.clientHeight < 60; live.textContent = o.t || '\u2026'; status(); if (near) down(); if (o.end) { live = null; typing = 0; status(); if (o.card) card(o.card); if (o.choices?.length) choices(o.choices); if (near) down(); } }));
+let live = null; alfred.on('part', o => queue = queue.then(() => { if (!live) { if (o.end && !o.t) { typing = 0; status(); return; } log.querySelectorAll('.q').forEach(e => e.remove()); log.querySelectorAll('.al').forEach(e => e.classList.add('old')); open(true); live = put(el('m al')); typing = 1; status(); } const near = log.scrollHeight - log.scrollTop - log.clientHeight < 60; formatMsg(live, o.t || '\u2026'); status(); if (near) down(); if (o.end) { live = null; typing = 0; status(); if (o.card) card(o.card); if (o.choices?.length) choices(o.choices); if (near) down(); } }));
 document.querySelector('form').onsubmit = e => { e.preventDefault(); const v = $('m').value.trim(); if (!v) return; $('m').value = ''; $('go').classList.remove('on'); send(v); };
 const pn = $('pn'), sz = $('sz'), rz = $('rz'), PAD = 26, DEF_W = 400, DEF_H = 440, MIN_W = 320, MIN_H = 260;
 let openW = DEF_W, openH = DEF_H, maxW = 720, maxH = 820, curH = 0, collapsedH = 104;
@@ -156,21 +198,23 @@ rz.onpointerdown = e => {
   rz.addEventListener('pointermove', onMove); rz.addEventListener('pointerup', onUp); rz.addEventListener('pointercancel', onUp);
 };
 let sir = ''; const mic = () => { document.querySelector('#er em').textContent = doing.mic ? 'Press again to stop' : 'Let go to send'; const on = doing.mode === 'listen', wait = doing.text === 'One moment'; $('mc').className = on ? 'on' : ''; $('mc').disabled = wait; $('mc').setAttribute('aria-pressed', on); $('mc').lastElementChild.textContent = on ? 'Listening, press to stop' : wait ? 'Writing it down' : 'Talk'; };
-const status = () => { mic(); const m = doing.mode === 'listen' ? 'listen' : typing || doing.mode === 'busy' ? 'busy' : 'calm'; $('pn').dataset.m = m; const t = m === 'listen' ? 'Listening' : typing ? (live && live.textContent === '\u2026' ? 'Thinking' : 'Writing') : doing.text || `At your service${sir ? ', ' + sir : ''}.`; if ($('stt').textContent !== t) $('stt').textContent = t; $('er').children[1].textContent = m === 'listen' ? 'Listening' : 'Hold right Ctrl to talk'; };
+const status = () => { mic(); const m = doing.mode === 'listen' ? 'listen' : typing || doing.mode === 'busy' ? 'busy' : 'calm'; $('pn').dataset.m = m; const t = m === 'listen' ? 'Listening' : noteNow ? noteNow : typing ? (live && live.textContent === '\u2026' ? 'Thinking' : 'Writing') : doing.text || `At your service${sir ? ', ' + sir : ''}.`; if ($('stt').textContent !== t) $('stt').textContent = t; $('er').children[1].textContent = m === 'listen' ? 'Listening' : 'Hold right Ctrl to talk'; };
 // All the things of the right click on his icon, in one place
 let bigOn = false, info = { hid: false, folders: [] }, sub = ''; const mn = $('mn'), SHOWS = [['thinking', 'Thinking'], ['question', 'A question'], ['mail', 'News: an email'], ['clock', 'News: calendar'], ['finished', 'A finished job'], ['jobs', 'Three jobs at once'], ['fly', 'Fly to the other monitor'], ['first', 'First start again']];
 const go = k => alfred.send('menu', k), btn = (t, f) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; return b; };
 function subs(k) { sub = sub === k ? '' : k; $('sub').hidden = !sub; mn.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-expanded', b.dataset.s === sub)); if (!sub) return; if (sub === 'show') $('sub').replaceChildren(...SHOWS.map(([i, t]) => btn(t, () => go('show:' + i)))); else { const p = document.createElement('p'); p.textContent = info.folders.length ? 'He never searches in these. Click one to let him search there again.' : 'There is no private folder yet.'; $('sub').replaceChildren(p, ...info.folders.map((f, i) => btn(f, () => go('search:' + i))), btn('Keep a folder private\u2026', () => go('keep'))); } }
+const PLACES = { top: 'always on top', flow: 'comes and goes', hidden: 'hidden' }; let noteT = 0, noteNow = ''; const place = p => { go('place:' + p); noteNow = p === 'top' ? 'Always on top' : p === 'flow' ? 'Comes and goes' : 'Circle hidden'; clearTimeout(noteT); noteT = setTimeout(() => { noteNow = ''; status(); }, 2200); status(); };
+$('pl').onclick = () => place({ flow: 'top', top: 'hidden', hidden: 'flow' }[info.place] || 'top'); mn.querySelectorAll('[data-pl]').forEach(b => { b.onclick = () => place(b.dataset.pl); });
 const menuOn = on => { if (sub) subs(sub); pn.classList.toggle('mo', on); mn.hidden = !on; $('mb').setAttribute('aria-expanded', on); if (on) open(true); };
-$('mb').onclick = () => menuOn(mn.hidden); $('fs').onclick = () => go(bigOn ? 'small' : 'big');
+$('mb').onclick = () => menuOn(mn.hidden); $('fs').onclick = () => go(bigOn ? 'small' : 'big'); $('bi').onclick = () => go('bugs');
 mn.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { if (b.dataset.k === 'quit' && !b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Really quit?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Quit'; }, 4000); return; } go(b.dataset.k); }; }); mn.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => subs(b.dataset.s); });
-alfred.on('menu', o => { info = o; $('cb').textContent = o.hid ? 'Show the circle' : 'Hide the circle'; if (sub === 'keep') { sub = ''; subs('keep'); } });
+alfred.on('menu', o => { info = o; const n = PLACES[o.place]; $('pl').dataset.p = o.place; $('pl').title = `The circle: ${n}. Click to change.`; $('pl').setAttribute('aria-label', `The circle: ${n}`); mn.querySelectorAll('[data-pl]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pl === o.place)); if (sub === 'keep') { sub = ''; subs('keep'); } const bi = $('bi'); if (bi) { bi.hidden = !o.dev; const bd = bi.querySelector('i'); if (bd) { const c = Number(o.bugsNew) || 0; bd.hidden = c <= 0; bd.textContent = c > 9 ? '9+' : String(c); } } });
 alfred.on('big', on => { if (on === bigOn) return; bigOn = on; expAnim = null; pn.classList.toggle('big', on); $('fs').setAttribute('aria-label', on ? 'Small chat' : 'Big chat'); $('fs').title = on ? 'Small chat' : 'Big chat'; if (on) { pn.classList.add('open'); pn.style.height = ''; } else if (pn.classList.contains('open')) { pn.style.height = openH + 'px'; sendSize(openW, openH + PAD, openH, false); } menuOn(false); down(); clocks(); });
 $('up').onclick = () => open(!$('pn').classList.contains('open')); $('cl').onclick = () => alfred.send('close');
 $('m').oninput = () => $('go').classList.toggle('on', !!$('m').value.trim());
 addEventListener('keydown', e => { if (e.key === 'Escape') { if (step) report(step - 1); else alfred.send('close'); } });
 document.querySelector('#pill button').onclick = () => { $('pill').hidden = true; alfred.send('unremember', memId); };
-alfred.on('reply', show); alfred.on('old', o => { o.log.forEach(([t, me]) => put(el(me ? 'm me' : 'm al old', t))); [...log.querySelectorAll('.al')].at(-1)?.classList.remove('old'); sir = o.sir; status(); if (o.choices) { choices(o.choices); open(true); } }); // The dots of the round button fly out and build the chat. When it closes they fly back.
+alfred.on('reply', show); alfred.on('old', o => { o.log.forEach(([t, me]) => { const d = put(el(me ? 'm me' : 'm al old')); if (me) d.textContent = t; else formatMsg(d, t); }); [...log.querySelectorAll('.al')].at(-1)?.classList.remove('old'); sir = o.sir; status(); if (o.choices) { choices(o.choices); open(true); } }); // The dots of the round button fly out and build the chat. When it closes they fly back.
 const fc = $('fly'), fg = fc.getContext('2d'), N = 312, ease = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }, rnd = i => { const v = Math.sin(i * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); };
 let spot = { right: true, bottom: true, corner: 'tl', x: 34, y: 38 };
 alfred.on('spot', s => { spot = s; document.body.classList.toggle('top', !s.bottom); document.body.dataset.c = s.corner || 'tl'; if (s.maxW) maxW = s.maxW; if (s.maxH) maxH = s.maxH; });

@@ -10,6 +10,7 @@ function which(s, names = []) {
   s = tidy(s).replace(/^(?:the|my|your|a|an) /, ''); let m;
   if ((m = s.match(new RegExp(`^${SCREEN} ${NUMBER}$`)) || s.match(new RegExp(`^${NUMBER}$`)))) return { to: NUM[m[1]] || +m[1] };
   if ((m = s.match(new RegExp(`^(${PLACE})(?: one)?(?: ${SCREEN})?$`)) || s.match(new RegExp(`^(?:${SCREEN}|one) (?:on |to |at |in |)(?:the |my )?(${PLACE})(?: side)?$`)))) return { to: place(m[1]) };
+  if ((m = s.match(new RegExp(`^(?:(?:main|primary) ${SCREEN} (?:(?:which|that) is )?)?(?:(?:the |my )?${FAR} (?:one|${SCREEN}) (?:on|to|at|from) (?:the |my )?(left|right)(?: side)?|(?:(?:one|${SCREEN}) )?(?:(?:which|that) is )?all the way (?:over )?(?:on|to|at) (?:the |my )?(left|right)(?: side)?)$`)))) return { to: m[1] || m[2] };
   if (new RegExp(`^(?:main|primary)(?: one| ${SCREEN})?$`).test(s)) return { to: 'main' };
   if (new RegExp(`^this(?: one| ${SCREEN})?$|^${SCREEN} (?:i am|i'm|you are|you're) (?:on|using|looking at)$`).test(s)) return { to: 'here' };
   const n = names.find(x => s === x || s.replace(new RegExp(` ${SCREEN}$`), '') === x.replace(new RegExp(` ${SCREEN}$`), '')); return n ? { to: { name: n } } : null;

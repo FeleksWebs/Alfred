@@ -2,7 +2,7 @@
 // When he cannot do something he says so and asks: shall the AI team build it into him now, or does it go on the list for later?
 const { missed } = require('./wishes'), { yesNo } = require('./answers');
 // things he must never do, however he is asked: no offer to build them
-const NEVER = /\b(?:send|write and send|reply to|forward|delete|trash)\b.{0,40}\b(?:e-?mails?|mails?|messages?|texts?)\b|\b(?:pay|buy|purchase|transfer|order)\b.{0,40}\b(?:for me|money|online|from amazon|it|that|this|bill|invoice)\b|\b(?:my |the )?(?:passwords?|pin|card number|bank)\b/i;
+const NEVER = /\b(?:send|write and send|reply to|forward|delete|trash)\b.{0,40}\b(?:e-?mails?|mails?|messages?|texts?)\b|\b(?:delete|erase|wipe|remove|trash|rm)\b.{0,40}\b(?:files?|folders?|director(?:y|ies)|drives?)\b|\b(?:pay|buy|purchase|transfer|order)\b.{0,40}\b(?:for me|money|online|from amazon|it|that|this|bill|invoice)\b|\b(?:my |the )?(?:passwords?|pin|card number|bank)\b/i;
 // asked for so clearly, and missing for certain, that the small AI does not have to try first
 const LACKS = [
   [/^(?:just |quickly )*(?:read|look at|see|check|explain|translate)(?: out| to me| for me)* (?:this|that|these|the)(?: (?:thing|page|text|screen|picture|image|photo|window|website|article|message|bit|part|stuff|writing))?(?: (?:here|there|for me|to me|out|out loud|aloud|on (?:my|the) screen|i have open))*$/i, 'Read what is on the screen'],
